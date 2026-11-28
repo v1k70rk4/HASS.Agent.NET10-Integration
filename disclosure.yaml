@@ -1,0 +1,98 @@
+# What the HASS.Agent .NET10 integration connects to and handles, in the disclosure.yaml
+# format (version 1) that Barkley reads: https://ha-barkley.github.io/disclosure/
+# The Windows app is a separate program; this file is about the integration only.
+version: 1
+
+connections:
+  - destination_set_by: setup
+    source: home_assistant
+    purpose: >-
+      The Windows app's local HTTP API on the PC, for a device set up with the
+      Local HTTP API mode. It asks the PC for its id first, and sends a notification
+      only when the PC that answers is the one the device was set up for.
+    run_by: user
+    network: either
+    encrypted: setting
+    encryption_setting: Use SSL
+    when: setting
+    setting: "Local HTTP API (notifications only)"
+    sends: [credentials, ha_address]
+    note: >-
+      Carries the notification and the API key the user entered, as a Bearer token.
+      A picture from Home Assistant goes as a link that Home Assistant signed for
+      5 minutes, with this Home Assistant's address in it.
+  - destination_set_by: setup
+    source: home_assistant
+    purpose: >-
+      The MQTT broker of Home Assistant's own MQTT integration, for a PC on MQTT:
+      notifications, commands and media control go to the PC, its sensors and states
+      come back.
+    run_by: user
+    network: either
+    when: setting
+    setting: The PC set to MQTT in the Windows app
+    sends: [ha_address]
+    note: >-
+      No connection of its own: it publishes and subscribes through Home Assistant's
+      MQTT integration, whose broker and login are set there. A picture goes as a link
+      Home Assistant signed for 5 minutes. Topics carry the PC's id, a random id the
+      Windows app made.
+
+links:
+  - host: hass-agent.com
+    purpose: The documentation, and the guide for moving from the original HASS.Agent.
+  - host: github.com
+    purpose: >-
+      The issue trackers, the Windows app's releases page, and the release notes
+      of an update the PC reports.
+
+pages: []
+
+credentials:
+  - what: The API key of the Windows app's local HTTP API
+    asked_in: config_flow
+    stored_in: config_entry
+    sent_to: [setup_address]
+    note: Only for the Local HTTP API mode, and only when the user enters one.
+
+login_tokens:
+  - kind: long_lived
+    admin_user: false
+    lifetime: 3650 days
+    purpose: >-
+      A PC on the HA API can swap the token it was set up with, often an
+      administrator's, for one of its own user that is not an administrator.
+    note: >-
+      Made by the hass_agent/provision WebSocket command, which only a caller with an
+      administrator's token can run, after the PC's user said yes in the Windows app.
+      The token goes back to that caller in the answer, nowhere else. Asking again
+      removes the user's earlier long-lived tokens.
+
+home_assistant_access:
+  - uses: change_users
+    purpose: >-
+      The same provision command makes one user for the PC, in Home Assistant's
+      built-in Users group: never an administrator, no password, so nobody can log
+      in with it.
+  - uses: actions
+    actions: [homeassistant.restart]
+    purpose: >-
+      The repair shown after a PC was renamed restarts Home Assistant, only when a
+      person confirms it.
+  - uses: actions
+    actions: [script.turn_on]
+    purpose: >-
+      Runs the script the user picked in the options for turning the PC's media
+      player on or off.
+
+embedded_keys: []
+
+telemetry: []
+
+encoded_content: []
+
+compiled_code: []
+
+runtime_downloads: []
+
+generated_files: []
