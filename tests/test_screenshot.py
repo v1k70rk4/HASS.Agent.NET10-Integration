@@ -253,8 +253,8 @@ async def test_a_pc_cannot_send_a_screenshot_for_another_pc(hass: HomeAssistant,
 
 @pytest.mark.parametrize(
     "image",
-    ["not base64 !!", "A" * (MAX_SCREENSHOT_BYTES * 4 // 3 + 8)],
-    ids=["not base64", "too large"],
+    ["not base64 !!", base64.b64encode(JPEG + bytes(MAX_SCREENSHOT_BYTES + 1 - len(JPEG))).decode()],
+    ids=["not base64", "one byte too large"],
 )
 async def test_a_screenshot_that_cannot_be_read_is_refused(
     hass: HomeAssistant, mqtt_mock, hass_ws_client, image: str

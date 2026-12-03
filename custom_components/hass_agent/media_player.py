@@ -51,6 +51,7 @@ from .const import (
     EVENT_TURN_ON_REQUESTED,
     MEDIA_PLAYER_TURN_OFF_COMMANDS,
     MEDIA_PLAYER_TURN_OFF_SCRIPT,
+    SIGNAL_MEDIA_THUMBNAIL,
 )
 from .entity import async_get_agent_device, availability_signal
 
@@ -261,7 +262,7 @@ class HassAgentMediaPlayerDevice(MediaPlayerEntity):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
-                f"hass_agent_media_thumbnail_{self._entry_id}",
+                SIGNAL_MEDIA_THUMBNAIL.format(self._entry_id),
                 self._handle_ws_thumbnail,
             )
         )

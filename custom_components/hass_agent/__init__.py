@@ -54,6 +54,7 @@ from .const import (
     EVENT_UPDATE_AVAILABLE,
     SCREENSHOT_COMMAND,
     SIGNAL_BUTTONS_UPDATED,
+    SIGNAL_MEDIA_THUMBNAIL,
     SIGNAL_SENSORS_UPDATED,
     SIGNAL_UPDATE_STATE,
     UPDATE_ANNOUNCED_DATA,
@@ -1147,7 +1148,7 @@ def _register_ws_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
         hass.data[DOMAIN][entry.entry_id]["thumbnail"] = thumbnail_b64
         async_dispatcher_send(
             hass,
-            f"hass_agent_media_thumbnail_{entry.entry_id}",
+            SIGNAL_MEDIA_THUMBNAIL.format(entry.entry_id),
             thumbnail_b64,
         )
 
