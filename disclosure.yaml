@@ -31,7 +31,7 @@ connections:
     network: either
     when: setting
     setting: The PC set to MQTT in the Windows app
-    sends: [ha_address]
+    sends: [ha_address, device_ids]
     note: >-
       No connection of its own: it publishes and subscribes through Home Assistant's
       MQTT integration, whose broker and login are set there. A picture goes as a link
@@ -64,9 +64,9 @@ login_tokens:
       administrator's, for one of its own user that is not an administrator.
     note: >-
       Made by the hass_agent/provision WebSocket command, which only a caller with an
-      administrator's token can run, after the PC's user said yes in the Windows app.
-      The token goes back to that caller in the answer, nowhere else. Asking again
-      removes the user's earlier long-lived tokens.
+      administrator's token can run. The Windows app asks its user before sending it;
+      the integration cannot check that. The token goes back to that caller only.
+      Asking again removes the user's earlier long-lived tokens.
 
 home_assistant_access:
   - uses: change_users
