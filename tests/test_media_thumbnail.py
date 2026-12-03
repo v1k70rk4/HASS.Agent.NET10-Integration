@@ -55,7 +55,14 @@ async def _user_client(hass, hass_ws_client, name: str):
 
 
 async def _pc(hass: HomeAssistant, user_id: str, serial: str = SERIAL, name: str = "MY-PC") -> MockConfigEntry:
-    """An HA API PC with a user of its own, whose tray app is up and reports an idle player."""
+    """An HA API PC with a user of its own, whose tray app is up and reports a playing player."""
+    entry = await _set_up(hass, user_id, serial, name)
+    await _player(hass, entry)
+    return entry
+
+
+async def _set_up(hass: HomeAssistant, user_id: str, serial: str = SERIAL, name: str = "MY-PC") -> MockConfigEntry:
+    """The PC as it is right after Home Assistant started: set up, its player not there yet."""
     assert await async_setup_component(hass, "http", {})
     device = {**DEVICE, "name": name}
     entry = MockConfigEntry(
@@ -69,16 +76,19 @@ async def _pc(hass: HomeAssistant, user_id: str, serial: str = SERIAL, name: str
     await hass.async_block_till_done()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=3))
     await hass.async_block_till_done()
+    return entry
 
+
+async def _player(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """The PC says it has a media player, which brings the entity, and that it plays."""
     hass.bus.async_fire(
         "hass_agent_device_update",
-        {"serial_number": serial, "device": device, "apis": {"media_player": True}},
+        {"serial_number": entry.unique_id, "device": entry.data["device"], "apis": {"media_player": True}},
     )
     await hass.async_block_till_done(wait_background_tasks=True)
     hass.data[DOMAIN][entry.entry_id]["app_online"] = True
     async_dispatcher_send(hass, f"hass_agent_media_state_{entry.entry_id}", {"state": "playing", "volume": 20})
     await hass.async_block_till_done()
-    return entry
 
 
 async def _send(client, serial: str, **thumbnail: str | None) -> dict:
@@ -188,6 +198,51 @@ async def test_the_largest_cover_the_client_sends_is_taken(
 
     assert result["success"]
     assert await _cover(hass_client) == (HTTPStatus.OK, "image/jpeg", largest)
+
+
+@pytest.mark.parametrize("how", ["command", "event"])
+async def test_a_cover_that_comes_before_the_player_is_there_is_the_player_s_when_it_is(
+    hass: HomeAssistant, mqtt_mock, hass_ws_client, hass_client, how: str
+) -> None:
+    # The PC sends a cover once, right after it connects, and not again while the same
+    # thing plays. A player that was still being added then would stay without a cover.
+    client, user = await _user_client(hass, hass_ws_client, "pc-user")
+    entry = await _set_up(hass, user.id)
+    assert hass.states.get(PLAYER) is None
+    encoded = base64.b64encode(JPEG).decode()
+
+    if how == "command":
+        result = await _send(client, SERIAL, thumbnail=encoded)
+    else:
+        await client.send_json_auto_id(
+            {
+                "type": "hass_agent/fire",
+                "event_type": "hass_agent_media_thumbnail",
+                "event_data": {"serial_number": SERIAL, "thumbnail": encoded},
+            }
+        )
+        result = await client.receive_json()
+    await hass.async_block_till_done()
+    assert result["success"]
+
+    await _player(hass, entry)
+
+    assert _has_cover(hass)
+    assert await _cover(hass_client) == (HTTPStatus.OK, "image/jpeg", JPEG)
+
+
+async def test_a_cover_taken_off_before_the_player_is_there_stays_off(
+    hass: HomeAssistant, mqtt_mock, hass_ws_client
+) -> None:
+    client, user = await _user_client(hass, hass_ws_client, "pc-user")
+    entry = await _set_up(hass, user.id)
+    assert (await _send(client, SERIAL, thumbnail=base64.b64encode(JPEG).decode()))["success"]
+    assert (await _send(client, SERIAL))["success"]
+    await hass.async_block_till_done()
+
+    await _player(hass, entry)
+
+    assert not _has_cover(hass)
 
 
 async def test_the_subscription_names_the_commands_that_take_a_picture(

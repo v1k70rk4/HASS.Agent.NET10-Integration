@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import logging
@@ -208,8 +210,6 @@ class HassAgentMediaPlayerDevice(MediaPlayerEntity):
     @callback
     def _handle_ws_thumbnail(self, thumbnail_b64: Any) -> None:
         """Handle media thumbnail received via WebSocket failover transport."""
-        import base64
-
         if not thumbnail_b64:
             self.hass.data[DOMAIN][self._entry_id]["thumbnail"] = None
             self._attr_media_image_hash = None
@@ -228,6 +228,28 @@ class HassAgentMediaPlayerDevice(MediaPlayerEntity):
         self.hass.data[DOMAIN][self._entry_id]["thumbnail"] = thumbnail
         self._attr_media_image_hash = thumbnail_hash
         self.async_write_ha_state()
+
+    @callback
+    def _take_waiting_thumbnail(self) -> None:
+        """Take the cover that came before this player was added.
+
+        The PC sends a cover once, right after it connects, and not again while the same
+        thing plays: one that came while the player was still being added waits with the
+        entry. Bytes from the command or from MQTT, base64 text from an older client's event.
+        """
+        entry_data = self.hass.data.get(DOMAIN, {}).get(self._entry_id)
+        if not entry_data or not (thumbnail := entry_data.get("thumbnail")):
+            return
+
+        if isinstance(thumbnail, str):
+            try:
+                thumbnail = base64.b64decode(thumbnail)
+            except (binascii.Error, ValueError):
+                entry_data["thumbnail"] = None
+                return
+
+        entry_data["thumbnail"] = thumbnail
+        self._attr_media_image_hash = hashlib.sha256(thumbnail).hexdigest()
 
     async def async_added_to_hass(self) -> None:
         if not self.hass.data.get(DOMAIN, {}).get(self._entry_id, {}).get("ha_api_only", False):
@@ -266,6 +288,7 @@ class HassAgentMediaPlayerDevice(MediaPlayerEntity):
                 self._handle_ws_thumbnail,
             )
         )
+        self._take_waiting_thumbnail()
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,

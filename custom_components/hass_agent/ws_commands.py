@@ -331,6 +331,10 @@ def ws_media_thumbnail(hass: HomeAssistant, connection: websocket_api.ActiveConn
         if image is None:
             return
 
+    # Kept with the entry as well. The PC sends a cover once, right after it connects; a
+    # player that is still being added then takes it from there when it is.
+    if (entry_data := hass.data.get(DOMAIN, {}).get(entry.entry_id)) is not None:
+        entry_data["thumbnail"] = image
     async_dispatcher_send(hass, SIGNAL_MEDIA_THUMBNAIL.format(entry.entry_id), image)
     connection.send_result(msg["id"])
 
