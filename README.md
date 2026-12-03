@@ -150,10 +150,12 @@ hass_agent_service_update         # Windows service status + capabilities
 hass_agent_update_state           # available app update (drives the update entity)
 hass_agent_sensor_update          # sensor values
 hass_agent_media_update           # media player state
-hass_agent_media_thumbnail        # media album art (base64)
+hass_agent_media_thumbnail        # media album art (base64), only from a client older than 10.14.1
 hass_agent_notification_action    # notification button press
 hass_agent_hotkey                 # hotkey press (client 10.9.0+)
 ```
+
+Pictures do not go on the event bus: Home Assistant's recorder stores what is there, and warns in its log about an event over 32 KB. A screenshot comes through the integration's `hass_agent/screenshot` command, and the album art through `hass_agent/media_thumbnail` (client 10.14.1+).
 
 All events and commands are targeted by `serial_number`, so renaming a device in Home Assistant does not break command delivery.
 

@@ -63,6 +63,13 @@ SIGNAL_SCREENSHOT = "hass_agent_screenshot_{}"
 # one message of Home Assistant's websocket may carry (4 MiB, the picture in base64).
 MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
 
+# Carries the cover of what a PC plays, as it came over the HA API, to that PC's media
+# player. Not an event on the bus either: the recorder takes every event there for one to
+# store, and warns in the log about each one over 32 KB, which most covers are.
+SIGNAL_MEDIA_THUMBNAIL = "hass_agent_media_thumbnail_{}"
+# The client sends no cover over 512 KB (a larger one it shrinks first).
+MAX_THUMBNAIL_BYTES = 512 * 1024
+
 SIGNAL_BUTTONS_UPDATED = "hass_agent_buttons_updated_{}"
 SIGNAL_SENSORS_UPDATED = "hass_agent_sensors_updated_{}"
 SIGNAL_UPDATE_STATE = "hass_agent_update_state_{}"

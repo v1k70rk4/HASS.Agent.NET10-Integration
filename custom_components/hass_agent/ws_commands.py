@@ -22,6 +22,13 @@ confirmation of its own. Administrators are let through, as `fire_event` lets th
 - `hass_agent/screenshot` hands a screenshot the PC was asked for to that PC's image
   entity. It does not go on the bus as the client's events do: there, everything that
   listens to all events would be given the picture.
+
+- `hass_agent/media_thumbnail` hands the cover of what the PC plays to that PC's media
+  player. Off the bus as well: the recorder takes every event there for one to store,
+  and a cover is too large for that.
+
+The answer to `hass_agent/subscribe` names the last two, so a client knows which of them
+this integration has.
 """
 
 from __future__ import annotations
@@ -48,6 +55,8 @@ from .const import (
     DISCOVERY_USER_ID,
     DOMAIN,
     MAX_SCREENSHOT_BYTES,
+    MAX_THUMBNAIL_BYTES,
+    SIGNAL_MEDIA_THUMBNAIL,
     SIGNAL_PENDING_DEVICE,
     SIGNAL_SCREENSHOT,
 )
@@ -74,6 +83,11 @@ CLIENT_EVENTS = frozenset(
 # an update when there is no broker to carry the request.
 CLIENT_COMMANDS = frozenset({"install_update"})
 
+# The commands a PC hands a picture over with. The answer to hass_agent/subscribe lists
+# them: a client (10.14.1+) uses one only when it is named there, and sends the cover as
+# an event to an integration that does not name it.
+PICTURE_COMMANDS = ("hass_agent/media_thumbnail", "hass_agent/screenshot")
+
 COMMAND_EVENT = "hass_agent_command"
 
 # As long as the profile page of Home Assistant offers for a long-lived token.
@@ -99,6 +113,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_subscribe)
     websocket_api.async_register_command(hass, ws_provision)
     websocket_api.async_register_command(hass, ws_screenshot)
+    websocket_api.async_register_command(hass, ws_media_thumbnail)
 
 
 @callback
@@ -261,7 +276,7 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
         connection.send_message(websocket_api.event_message(msg["id"], event.as_dict()))
 
     connection.subscriptions[msg["id"]] = hass.bus.async_listen(COMMAND_EVENT, forward)
-    connection.send_result(msg["id"])
+    connection.send_result(msg["id"], {"commands": list(PICTURE_COMMANDS)})
 
 
 @websocket_api.websocket_command(
@@ -278,10 +293,61 @@ def ws_screenshot(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
     The picture is base64 in the message. Only the PC's own entity gets it, through a
     signal: nothing of it is put on the bus or written down.
     """
+    entry = _entry_spoken_for(hass, connection, msg)
+    if entry is None:
+        return
+
+    image = _picture(connection, msg, msg["image"], MAX_SCREENSHOT_BYTES)
+    if image is None:
+        return
+
+    async_dispatcher_send(hass, SIGNAL_SCREENSHOT.format(entry.entry_id), image)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hass_agent/media_thumbnail",
+        vol.Required("serial_number"): str,
+        vol.Optional("thumbnail"): vol.Any(str, None),
+    }
+)
+@callback
+def ws_media_thumbnail(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Hand the cover of what a PC plays to the media player of that PC.
+
+    The picture is base64 in the message; a message without one says that what plays has
+    no cover. Only the PC's own player gets it, through a signal. A client older than
+    10.14.1 sends the cover as an event, which the recorder takes for one to store: it
+    warns in the log about every cover over 32 KB, and keeps every smaller one.
+    """
+    entry = _entry_spoken_for(hass, connection, msg)
+    if entry is None:
+        return
+
+    image = None
+    if encoded := msg.get("thumbnail"):
+        image = _picture(connection, msg, encoded, MAX_THUMBNAIL_BYTES)
+        if image is None:
+            return
+
+    # Kept with the entry as well. The PC sends a cover once, right after it connects; a
+    # player that is still being added then takes it from there when it is.
+    if (entry_data := hass.data.get(DOMAIN, {}).get(entry.entry_id)) is not None:
+        entry_data["thumbnail"] = image
+    async_dispatcher_send(hass, SIGNAL_MEDIA_THUMBNAIL.format(entry.entry_id), image)
+    connection.send_result(msg["id"])
+
+
+@callback
+def _entry_spoken_for(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> ConfigEntry | None:
+    """The entry of the PC a picture is sent for; None, with the error sent, when it is not taken."""
     serial_number = msg["serial_number"]
     if not valid_serial(serial_number):
         connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, "serial_number is not usable")
-        return
+        return None
 
     if not may_speak_for(hass, connection.user, serial_number):
         connection.send_error(
@@ -289,27 +355,33 @@ def ws_screenshot(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
             websocket_api.ERR_UNAUTHORIZED,
             "this PC is not approved for this Home Assistant user",
         )
-        return
+        return None
 
     entry = _entry_for(hass, serial_number)
     if entry is None:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "no HASS.Agent device with this serial number")
-        return
+    return entry
 
+
+@callback
+def _picture(
+    connection: websocket_api.ActiveConnection, msg: dict[str, Any], encoded: str, max_bytes: int
+) -> bytes | None:
+    """The picture out of its base64; None, with the error sent, when it is too large or not base64."""
     # Four characters of base64 carry three bytes: a text longer than this cannot hold a
-    # picture that would be taken, so it is not decoded at all.
-    encoded = msg["image"]
-    if len(encoded) > MAX_SCREENSHOT_BYTES * 4 // 3 + 4:
+    # picture that would be sent, so it is not decoded at all. The last four may stand for
+    # one byte or for three, which only the decoded picture tells.
+    image = None
+    if len(encoded) <= (max_bytes + 2) // 3 * 4:
+        try:
+            image = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError):
+            connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, "the picture is not base64")
+            return None
+    if image is None or len(image) > max_bytes:
         connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, "the picture is too large")
-        return
-    try:
-        image = base64.b64decode(encoded, validate=True)
-    except (binascii.Error, ValueError):
-        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, "image is not base64")
-        return
-
-    async_dispatcher_send(hass, SIGNAL_SCREENSHOT.format(entry.entry_id), image)
-    connection.send_result(msg["id"])
+        return None
+    return image
 
 
 @callback
