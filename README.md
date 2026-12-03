@@ -31,7 +31,7 @@ It is the matching Home Assistant side for the modern **HASS.Agent .NET10** Wind
 >
 > If you want to keep using the old HASS.Agent client, switch to the **[`legacy` branch](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/tree/legacy)** of this integration. The legacy branch works with Home Assistant 2026.6+ and the original pre-.NET10 HASS.Agent, but it is **no longer maintained**.
 
-> **Stable:** [10.14.0](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/releases/latest) &nbsp;·&nbsp; [What changed](#changelog) &nbsp;·&nbsp; [Full changelog](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/blob/main/CHANGELOG.md)
+> **Stable:** [10.14.1](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/releases/latest) &nbsp;·&nbsp; [What changed](#changelog) &nbsp;·&nbsp; [Full changelog](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/blob/main/CHANGELOG.md)
 
 <p align="center"><img src="https://raw.githubusercontent.com/v1k70rk4/HASS.Agent.NET10-Integration/main/images/ha-device.png" width="800" alt="A Windows PC as a device in Home Assistant: media player, audio output select and command buttons"></p>
 
@@ -420,25 +420,23 @@ The first time the integration runs with this, an update a PC already offers is 
 
 ## Changelog
 
-### 10.14.0
+### 10.14.1
+
+Going with the Windows client [10.14.1](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.14.1): over the HA API the cover of what plays comes through a command of its own and no longer as an event, which Home Assistant's recorder warned about in its log. Works with every supported Windows client. Update in the Marketplace (HACS in Home Assistant before 2026.11) and restart Home Assistant.
+
+- **The cover of what plays is off the event bus (HA API).** A PC on the HA API sent the cover of what it plays as an event. Home Assistant's recorder takes every event for one to store: for each cover over 32 KB it wrote `Event data for hass_agent_media_thumbnail exceed maximum size of 32768 bytes` in the log, and it kept the smaller ones in its database. The cover has a command of its own now, as the screenshot has, and goes to the PC's media player only. The Windows client 10.14.1 uses it; an older client still sends the event, which works as before. Nothing changes over MQTT.
+- **Fixed: a cover that came before the media player was ready was lost.** A PC sends a cover once, right after it connects. When that was before its media player was added in Home Assistant (after a restart, or for a new PC), the player stayed without a cover until the next track. The cover is kept now, and the player takes it when it is added.
+- **`disclosure.yaml`: what the integration connects to and handles.** A file in the repository lists the connections the integration makes, the credentials and tokens it handles, and what it does in Home Assistant, in a form that tools which check custom integrations can read. Nothing in how the integration works changed with it.
+- **The tests run against Home Assistant 2026.11.3.**
+
+<details>
+<summary><b>10.14.0</b></summary>
 
 Going with the Windows client [10.14.0](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.14.0): the documentation link opens the website, and *Updates only at this PC* is said to be set in the Windows app, where the client 10.14.0 has it under **About → Update settings**. Works with every supported Windows client. Update in the Marketplace (HACS in Home Assistant before 2026.11) and restart Home Assistant.
 
 - **The documentation link opens the website.** The integration's *Documentation* link in Home Assistant opens [hass-agent.com/integration](https://hass-agent.com/integration/), the integration's pages on the new website, instead of this repository.
 - **Updates only at this PC is where the client has it.** The Windows client 10.14.0 moves the switch from its Danger Zone to **About → Update settings**. The error that `update.install` gives for such a PC, and the README, now say only that it is set in the Windows app, which holds for every client version.
 - **The code says why each PC gets a user of its own.** The command that makes a PC's own Home Assistant user and token now says in the code why it is there, that only an administrator's token reaches it, and what that user may do: it is never an administrator and cannot log in, and it may make tokens for itself but never for anyone else. Nothing in how it works changed.
-
-<details>
-<summary><b>10.13.1</b></summary>
-
-Going with the Windows client [10.13.1](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.13.1): the PC's screenshot as an image entity, the entity of the client's Print jobs sensor, no Install button for a PC that installs updates only at the PC, and the installed version on the device page of a PC where only the service runs. Works with every supported Windows client. Update in the Marketplace (HACS in Home Assistant before 2026.11) and restart Home Assistant.
-
-- **The PC's screenshot, as an image entity.** A PC whose tray app has the *Take a screenshot* command ticked (Windows client 10.13.1 or newer; it is off by default and can only be turned on at the PC) gets a **Take a screenshot** button and a **Screenshot** image. The PC takes a picture only when the button is pressed, never on its own; for one at regular times, press the button from an automation. The picture is kept in memory only: after a restart of Home Assistant there is none until the next one is asked for. Over the HA API it comes through a command of its own and not as an event, so it is not on Home Assistant's event bus. Unticked on the PC, both entities go. See [Screenshot](https://github.com/v1k70rk4/HASS.Agent.NET10/blob/main/docs/commands/screenshot.md).
-- **The Print jobs sensor of the client.** A PC with the *Print jobs* sensor switched on (Windows client 10.13.1 or newer; it is off by default) gets a sensor with the number of jobs that wait in its print queues, on whichever printer; 0 when nothing waits. A job stays in its queue while the printer is switched off, so an automation can switch the printer's plug on when the number leaves 0. Every printer with its own queue and state, the default printer and the first jobs are in the attributes. See [Built-in sensors](https://github.com/v1k70rk4/HASS.Agent.NET10/blob/main/docs/sensors/index.md).
-- **No Install for a PC that installs updates only at the PC.** A PC with *Updates only at this PC* ticked on its Danger Zone page (Windows client 10.13.1 or newer; it is off by default) refuses an install asked for from Home Assistant. Its update entity then shows the new version without the Install button, so Home Assistant lists it among the updates to install by hand, and the `update.install` action is refused here with nothing sent to the PC. Unticked on the PC, Install is back at once. A client that says nothing about it is as before. See [Updates only at the PC](https://github.com/v1k70rk4/HASS.Agent.NET10/blob/main/docs/features/updates.md#updates-only-at-the-pc).
-- **The device page shows the installed version on a PC where only the service runs.** The version there came from the tray app alone, so a PC with nobody logged in kept the one from before its last update, while the update entity next to it showed the new one. The update state, which the service sends too, sets it now.
-- **Fixed: on a PC with a client before 10.7.3, an older update state could come back after a newer one.** Such a PC's update entity comes from MQTT discovery, and a state that waited for it to go was applied after a newer one that came meanwhile. A newer state drops the one that waits.
-- **The update event carries only what reads as a version.** `hass_agent_update_available` took the version from the PC's update state as it came, so a text of any length went into the event and into the file that keeps what was announced. Now only a version does: two to four numbers, with the `v` of a release's tag before them and a short part after a dash or a plus. The installed version is left out of the event when it is not one. The update entity shows what the PC sends, as before.
 
 </details>
 
