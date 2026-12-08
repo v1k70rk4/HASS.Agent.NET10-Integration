@@ -2,6 +2,15 @@
 
 Every release of the HASS.Agent .NET10 integration, newest first. The Windows client has its own [changelog](https://github.com/v1k70rk4/HASS.Agent.NET10/blob/main/CHANGELOG.md).
 
+## 10.14.1
+
+Going with the Windows client [10.14.1](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.14.1): over the HA API the cover of what plays comes through a command of its own and no longer as an event, which Home Assistant's recorder warned about in its log. Works with every supported Windows client. Update in the Marketplace (HACS in Home Assistant before 2026.11) and restart Home Assistant.
+
+- **The cover of what plays is off the event bus (HA API).** A PC on the HA API sent the cover of what it plays as an event. Home Assistant's recorder takes every event for one to store: for each cover over 32 KB it wrote `Event data for hass_agent_media_thumbnail exceed maximum size of 32768 bytes` in the log, and it kept the smaller ones in its database. The cover has a command of its own now, as the screenshot has, and goes to the PC's media player only. The Windows client 10.14.1 uses it; an older client still sends the event, which works as before. Nothing changes over MQTT.
+- **Fixed: a cover that came before the media player was ready was lost.** A PC sends a cover once, right after it connects. When that was before its media player was added in Home Assistant (after a restart, or for a new PC), the player stayed without a cover until the next track. The cover is kept now, and the player takes it when it is added.
+- **`disclosure.yaml`: what the integration connects to and handles.** A file in the repository lists the connections the integration makes, the credentials and tokens it handles, and what it does in Home Assistant, in a form that tools which check custom integrations can read. Nothing in how the integration works changed with it.
+- **The tests run against Home Assistant 2026.11.3.**
+
 ## 10.14.0
 
 Going with the Windows client [10.14.0](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.14.0): the documentation link opens the website, and *Updates only at this PC* is said to be set in the Windows app, where the client 10.14.0 has it under **About → Update settings**. Works with every supported Windows client. Update in the Marketplace (HACS in Home Assistant before 2026.11) and restart Home Assistant.
