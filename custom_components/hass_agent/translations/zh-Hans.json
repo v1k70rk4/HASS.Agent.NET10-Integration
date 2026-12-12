@@ -134,7 +134,7 @@
     },
     "legacy_client": {
       "title": "{name}正在运行旧版本的HASS.Agent",
-      "description": "此设备**{name}**使用的是传统的HASS.Agent{version}应用，HASS.Agent .NET10集成无法与传统应用连接，当前设置均未更改。\n\n如需使用HASS.Agent .NET10集成，请将应用更新至HASS.Agent .NET10(推荐)。更新并完成应用的设置后，此通知会被移除，且设备会被自动发现\n\n也可回退到支持传统HASS.Agent应用的最后一个版本“Marketplace（2026.11 之前的 Home Assistant 中为 HACS）>HASS.Agent .NET10 Integration>Redownload>Need a different version?>v3.0.2”\n\n若切换过程中出现问题，可以在项目页面中查看README"
+      "description": "**{name}** 上运行的是 HASS.Agent {version}，即最初的 Windows 客户端。本集成面向 **HASS.Agent .NET10**，无法与旧客户端通信，因此没有添加这台电脑，电脑上也没有做任何改动。\n\n有两条路可选：\n\n- **把这台电脑换成 HASS.Agent .NET10**（推荐）。它是独立的程序，不是旧版的升级：点击下方「了解更多」可以查看步骤，以及旧客户端里哪些内容会被继承。电脑换用之后，这条通知会消失，并会被重新发现。\n- **暂时继续用旧客户端**，回退到本集成最后一个 legacy 版本：在 Marketplace（2026.11 之前的 Home Assistant 里叫 HACS）中打开 *HASS.Agent .NET10 Integration*，选择 *重新下载*，再选版本 `v3.0.2`。该版本仍可与旧客户端配合，但已不再维护。\n\n如果切换过程中遇到问题，可以在[问题追踪]({issue_url})里提问。"
     },
     "outdated_client": {
       "title": "{name}需要更新HASS.Agent .NET10应用",
