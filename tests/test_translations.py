@@ -33,19 +33,21 @@ def _load(language):
     return dict(_flatten(json.loads((TRANSLATIONS / f"{language}.json").read_text(encoding="utf-8"))))
 
 
-@pytest.mark.parametrize("language", sorted(p.stem for p in TRANSLATIONS.glob("*.json") if p.stem != "en"))
-def test_placeholders_match_english(language: str) -> None:
-    """Every translated string must use the same placeholders as the English one."""
+def _cases():
+    """One case per (language, key) pair that exists in both the translation and English."""
     english = _load("en")
-    translated = _load(language)
+    languages = sorted(path.stem for path in TRANSLATIONS.glob("*.json") if path.stem != "en")
+    return [
+        pytest.param(language, key, id=f"{language}:{key}")
+        for language in languages
+        for key in sorted(set(english) & set(_load(language)))
+    ]
 
-    mismatches = []
-    for key, source in english.items():
-        if key not in translated:
-            continue
-        expected = set(PLACEHOLDER.findall(source))
-        actual = set(PLACEHOLDER.findall(translated[key]))
-        if expected != actual:
-            mismatches.append(f"{key}: expected {sorted(expected)}, got {sorted(actual)}")
 
-    assert not mismatches, f"{language}.json placeholder mismatch:\n" + "\n".join(mismatches)
+@pytest.mark.parametrize("language,key", _cases())
+def test_placeholders_match_english(language: str, key: str) -> None:
+    """Every translated string must use the same placeholders as the English one."""
+    expected = set(PLACEHOLDER.findall(_load("en")[key]))
+    actual = set(PLACEHOLDER.findall(_load(language)[key]))
+
+    assert actual == expected, f"{language}.json {key}: expected {sorted(expected)}, got {sorted(actual)}"
