@@ -7,6 +7,7 @@ in between found no such entity.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
@@ -307,6 +308,70 @@ async def test_a_failed_unload_leaves_the_wait_running(hass: HomeAssistant, pc: 
         await hass.async_block_till_done()
 
     assert OTHER_SIDE_GRACE not in cancelled
+
+
+async def _unload_with_the_wait_ending_on_the_way(hass: HomeAssistant, entry: MockConfigEntry, unloads: bool) -> bool:
+    """Unload the entry; the time the tray app has runs out while its platforms are being unloaded."""
+    waits = []
+
+    def _call_later(_hass, delay, action):
+        if delay == OTHER_SIDE_GRACE:
+            waits.append(action)
+        return lambda: None
+
+    with patch("custom_components.hass_agent.async_call_later", side_effect=_call_later):
+        # The service alone: the wait starts, with nothing known of the tray app.
+        await _service(hass)
+        assert len(waits) == 1
+        unload_platforms = hass.config_entries.async_unload_platforms
+
+        async def _slow_unload(config_entry, platforms) -> bool:
+            # No work is started for an entry on its way out.
+            with patch("custom_components.hass_agent.handle_apis_changed") as worker:
+                waits[0](dt_util.utcnow())
+                await asyncio.sleep(0)
+            assert worker.call_count == 0
+            return await unload_platforms(config_entry, platforms) if unloads else False
+
+        with patch.object(hass.config_entries, "async_unload_platforms", _slow_unload):
+            unloaded = await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    return unloaded
+
+
+async def test_the_wait_ending_while_the_entry_is_unloaded_removes_nothing(hass: HomeAssistant, pc: MockConfigEntry) -> None:
+    await _tray_app(hass)
+    await _service(hass)
+    await _start_again(hass, pc)
+    removed = _removed(hass)
+
+    assert await _unload_with_the_wait_ending_on_the_way(hass, pc, unloads=True)
+    assert removed == []
+
+
+async def test_the_wait_ending_during_an_unload_that_fails_is_made_up_for(hass: HomeAssistant, pc: MockConfigEntry) -> None:
+    await _tray_app(hass)
+    await _service(hass)
+    await _start_again(hass, pc)
+    removed = _removed(hass)
+
+    # The entry stays, and the service has had its time alone: tidied up as it would have been.
+    assert not await _unload_with_the_wait_ending_on_the_way(hass, pc, unloads=False)
+    assert sorted(removed) == sorted([LOCK, SCREENSHOT, IDLE])
+
+
+async def test_while_the_entry_is_unloaded_no_sensor_or_button_leaves_the_registry(
+    hass: HomeAssistant, pc: MockConfigEntry
+) -> None:
+    await _tray_app(hass)
+    await _service(hass)
+    removed = _removed(hass)
+
+    # Both sides are known, so a shorter list would be tidied up at once. Here its work
+    # is under way when the unload has begun.
+    hass.data[DOMAIN][pc.entry_id]["unloading"] = True
+    await _tray_app(hass, {**TRAY_APP, "standard_sensors": [], "commands": [{"name": "screenshot", "display_name": "Screenshot"}]})
+    assert removed == []
 
 
 async def test_a_wait_of_before_a_reload_does_nothing_to_the_entry_set_up_after_it(

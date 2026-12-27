@@ -232,6 +232,9 @@ def _both_sides_known(entry: ConfigEntry, entry_data: dict[str, Any]) -> bool:
     """Whether the sensors and buttons nobody names can go: both sides spoke, or one had its time."""
     if entry.data.get(CONF_URL) is not None:
         return True
+    # Not while the entry is being unloaded: nothing leaves the registry on the way out.
+    if entry_data.get("unloading"):
+        return False
     return bool(
         (entry_data.get("tray_app_heard") and entry_data.get("service_heard"))
         or entry_data.get("other_side_grace_over")
@@ -263,6 +266,11 @@ def _async_side_heard(hass: HomeAssistant, entry: ConfigEntry, side: str, stands
             if hass.data.get(DOMAIN, {}).get(entry.entry_id) is not entry_data:
                 return
             entry_data["other_side_grace_over"] = True
+            if entry_data.get("unloading"):
+                # The time is up while the entry is on its way out. If the unload fails,
+                # the tidying up is done then.
+                entry_data["other_side_grace_missed"] = True
+                return
             hass.async_create_background_task(
                 handle_apis_changed(hass, entry, entry_data.get("apis", {})),
                 "hass.agent-other-side-grace",
@@ -1745,6 +1753,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # And an update state that still waits for its retry.
     _drop_update_state_retry(hass, entry)
 
+    # From here until the entry is gone, or the unload has failed.
+    entry_data["unloading"] = True
+
     loaded = entry_data.get("loaded", None)
 
     if loaded is not None:
@@ -1780,6 +1791,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 _logger.debug("unloaded platforms %s for: %s [%s]", platforms_to_unload, entry.title, entry.unique_id)
             else:
                 _logger.warning("failed to unload platforms %s for: %s [%s]", platforms_to_unload, entry.title, entry.unique_id)
+                entry_data["unloading"] = False
+                if entry_data.pop("other_side_grace_missed", False):
+                    hass.async_create_background_task(
+                        handle_apis_changed(hass, entry, entry_data.get("apis", {})),
+                        "hass.agent-other-side-grace",
+                    )
                 return False
     else:
         _logger.warning("config entry (%s) has no apis loaded?", entry.unique_id)
