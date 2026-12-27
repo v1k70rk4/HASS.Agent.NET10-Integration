@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Hashable
 from typing import Any
 
 from homeassistant.components import mqtt
@@ -20,10 +21,12 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .entity import HassAgentAvailableEntity, async_get_agent_device
+from .live_entities import async_setup_live_entities
 
 # The agent reports this key when its "Display brightness" sensor is enabled (agent
 # 10.9.0+, tray app). The light is built from it rather than a plain sensor.
@@ -40,19 +43,25 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> bool:
     """Set up the display light when the agent advertises its brightness."""
+    if async_get_agent_device(hass, entry) is None:
+        return False
+
+    await async_setup_live_entities(hass, entry, lambda: _wanted_lights(hass, entry))
+    return True
+
+
+def _wanted_lights(hass: HomeAssistant, entry: ConfigEntry) -> list[tuple[Hashable, Entity]]:
+    """The display light, while the PC advertises its brightness."""
     device = async_get_agent_device(hass, entry)
     if device is None:
-        return False
+        return []
 
     signature = hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("standard_sensors", ())
     advertised = any(
         isinstance(item, (tuple, list)) and len(item) == 2 and item[0] == BRIGHTNESS_KEY
         for item in signature
     )
-    if advertised:
-        async_add_entities([HassAgentDisplayLight(entry.entry_id, entry.unique_id, device)])
-
-    return True
+    return [(BRIGHTNESS_KEY, HassAgentDisplayLight(entry.entry_id, entry.unique_id, device))] if advertised else []
 
 
 class HassAgentDisplayLight(HassAgentAvailableEntity, LightEntity):
