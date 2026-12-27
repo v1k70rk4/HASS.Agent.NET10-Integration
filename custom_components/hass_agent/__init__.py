@@ -91,7 +91,7 @@ SERVICE_SEND_NOTIFICATION = "send_notification"
 SERVICE_EXECUTE_COMMAND = "execute_command"
 SERVICE_SET_APP_VOLUME = "set_app_volume"
 
-# Where the client's own notification window opens, and how big (client 10.14.2+). A monitor is
+# Where the client's own notification window opens, and how big (client 10.15.0+). A monitor is
 # its name or its number, which the client reads; the other two are one of a few words.
 NOTIFICATION_POSITIONS = ["bottom_right", "bottom_left", "top_right", "top_left", "center"]
 NOTIFICATION_SIZES = ["normal", "large", "extra_large"]

@@ -24,7 +24,7 @@ from custom_components.hass_agent.audio_devices import (
 from custom_components.hass_agent.const import CONF_HA_API, DOMAIN
 
 SERIAL = "0123456789abcdef0123456789abcdef"
-DEVICE = {"name": "MY-PC", "manufacturer": "v1k70rk4", "model": "HASS.Agent .NET10", "sw_version": "10.14.2"}
+DEVICE = {"name": "MY-PC", "manufacturer": "v1k70rk4", "model": "HASS.Agent .NET10", "sw_version": "10.15.0"}
 
 SPEAKERS = "{0.0.0.00000000}.{6c2a8a0e-1111-4c4f-9d5e-0123456789ab}"
 HEADSET = "{0.0.0.00000000}.{aaaaaaaa-2222-4c4f-9d5e-0123456789ab}"

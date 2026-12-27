@@ -182,15 +182,15 @@
         },
         "monitor": {
           "name": "Monitor",
-          "description": "The monitor the own window opens on: primary, pointer (the one with the mouse pointer), or a monitor by its name or number. Only the own window follows it, a Windows notification does not. Without it the setting in the Windows client decides. Client 10.14.2+."
+          "description": "The monitor the own window opens on: primary, pointer (the one with the mouse pointer), or a monitor by its name or number. Only the own window follows it, a Windows notification does not. Without it the setting in the Windows client decides. Client 10.15.0+."
         },
         "position": {
           "name": "Position",
-          "description": "Where on its monitor the own window stands. Only the own window follows it, a Windows notification does not. Without it the setting in the Windows client decides. Client 10.14.2+."
+          "description": "Where on its monitor the own window stands. Only the own window follows it, a Windows notification does not. Without it the setting in the Windows client decides. Client 10.15.0+."
         },
         "size": {
           "name": "Size",
-          "description": "How big the own window is, with everything in it. Only the own window follows it, a Windows notification does not. Without it the setting in the Windows client decides. Client 10.14.2+."
+          "description": "How big the own window is, with everything in it. Only the own window follows it, a Windows notification does not. Without it the setting in the Windows client decides. Client 10.15.0+."
         },
         "duration": {
           "name": "Duration",

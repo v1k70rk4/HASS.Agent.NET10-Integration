@@ -1,6 +1,6 @@
 """The audio devices of a PC that have a volume and a mute entity of their own.
 
-The tray app (client 10.14.2+) tells which outputs and microphones were chosen for it, by
+The tray app (client 10.15.0+) tells which outputs and microphones were chosen for it, by
 their Windows id, and sends their volume and mute with its sensor data. A chosen device that
 is not connected keeps its entities, which are unavailable until it is back.
 """
