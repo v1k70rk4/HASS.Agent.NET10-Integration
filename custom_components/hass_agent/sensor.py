@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from collections.abc import Hashable
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -27,10 +28,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, SIGNAL_SENSORS_UPDATED
 from .entity import HassAgentAvailableEntity, async_get_agent_device
+from .live_entities import async_setup_live_entities
 from .sensor_keys import with_current_sensor_keys
 
 _LOGGER = logging.getLogger(__name__)
@@ -327,25 +330,33 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> bool:
     """Set up HASS.Agent system metric sensors from a config entry."""
-    device = async_get_agent_device(hass, entry)
-
-    if device is None:
+    if async_get_agent_device(hass, entry) is None:
         return False
 
-    standard_sensors = _standard_sensor_descriptors(hass, entry)
-
-    async_add_entities(
-        [
-            HassAgentSystemSensor(entry.entry_id, entry.unique_id, device, description, standard_sensors.get(description.key))
-            for description in SENSOR_DESCRIPTIONS
-            if description.key in standard_sensors
-        ] + [
-            HassAgentCustomSensor(entry.entry_id, entry.unique_id, device, sensor)
-            for sensor in _custom_sensor_descriptors(hass, entry)
-        ]
-    )
-
+    await async_setup_live_entities(hass, entry, lambda: _wanted_sensors(hass, entry))
     return True
+
+
+def _wanted_sensors(hass: HomeAssistant, entry: ConfigEntry) -> list[tuple[Hashable, Entity]]:
+    """The sensors the PC advertises now, each with what it is built from: its name or its description."""
+    device = async_get_agent_device(hass, entry)
+    if device is None:
+        return []
+
+    standard_sensors = _standard_sensor_descriptors(hass, entry)
+    wanted: list[tuple[Hashable, Entity]] = [
+        (
+            standard_sensors[description.key],
+            HassAgentSystemSensor(entry.entry_id, entry.unique_id, device, description, standard_sensors[description.key]),
+        )
+        for description in SENSOR_DESCRIPTIONS
+        if description.key in standard_sensors
+    ]
+    wanted.extend(
+        (tuple(sorted(sensor.items(), key=lambda item: item[0])), HassAgentCustomSensor(entry.entry_id, entry.unique_id, device, sensor))
+        for sensor in _custom_sensor_descriptors(hass, entry)
+    )
+    return wanted
 
 
 def _standard_sensor_descriptors(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, str]:

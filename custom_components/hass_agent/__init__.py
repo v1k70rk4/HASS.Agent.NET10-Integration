@@ -67,6 +67,7 @@ from .const import (
     UPDATE_STATE_STORAGE_KEY,
 )
 from .entity import async_get_agent_device, availability_signal
+from .live_entities import LIVE_ENTITIES_KEY
 from .sensor_keys import async_migrate_renamed_sensor_entities, current_sensor_key
 
 PLATFORMS: list[Platform] = [
@@ -110,6 +111,11 @@ WS_DEVICES_STORAGE_KEY = "_ws_devices"
 # HA API (WebSocket) has no broker Last Will, so the device sends a heartbeat
 # every 30s; mark it offline if three in a row are missed.
 WS_AVAILABILITY_TIMEOUT = 90
+# A PC speaks with two voices, the tray app and the service, and after a start of Home
+# Assistant one of them is heard first. For this long the sensors and buttons that the
+# other one may still name are left in place; then the one that spoke counts alone.
+# The client tries again every 10 seconds: three tries and a little.
+OTHER_SIDE_GRACE = 33
 BUTTON_COMMANDS_STORAGE_KEY = "button_commands"
 CUSTOM_COMMANDS_STORAGE_KEY = "custom_button_commands"
 CUSTOM_SENSORS_STORAGE_KEY = "custom_sensors"
@@ -210,6 +216,78 @@ def _async_store_device_data(hass: HomeAssistant, entry: ConfigEntry, payload: d
         return
 
     hass.config_entries.async_update_entry(entry, data={**entry.data, "device": device, "apis": apis})
+
+
+def _tray_app_known(entry_data: dict[str, Any], apis: dict[str, Any]) -> bool:
+    """Whether it is known what the tray app offers: it said so, or the entry kept it.
+
+    After a start of Home Assistant the service can be heard before the tray app. Empty
+    capabilities then say nothing about the tray app, and its media player, its
+    notifications and the rest are not taken out of Home Assistant on a guess.
+    """
+    return bool(apis) or bool(entry_data.get("tray_app_heard"))
+
+
+def _both_sides_known(entry: ConfigEntry, entry_data: dict[str, Any]) -> bool:
+    """Whether the sensors and buttons nobody names can go: both sides spoke, or one had its time."""
+    if entry.data.get(CONF_URL) is not None:
+        return True
+    # Not while the entry is being unloaded: nothing leaves the registry on the way out.
+    if entry_data.get("unloading"):
+        return False
+    return bool(
+        (entry_data.get("tray_app_heard") and entry_data.get("service_heard"))
+        or entry_data.get("other_side_grace_over")
+    )
+
+
+@callback
+def _async_side_heard(hass: HomeAssistant, entry: ConfigEntry, side: str, stands_alone: bool = True) -> bool:
+    """Note that the tray app ("tray_app") or the service ("service") spoke in this run.
+
+    Returns whether this made both sides known. The first one to speak starts the time
+    the other one has; a PC with only one of the two is tidied up when that is over.
+    A side that only says it is not running does not stand alone: the PC may be off, and
+    nothing is removed on that word. It still counts as the second voice.
+    """
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    was_known = _both_sides_known(entry, entry_data)
+    entry_data[f"{side}_heard"] = True
+    if _both_sides_known(entry, entry_data):
+        _drop_other_side_grace(entry_data)
+        return not was_known
+
+    if stands_alone and entry_data.get("other_side_grace") is None:
+
+        @callback
+        def _over(_now: Any) -> None:
+            entry_data["other_side_grace"] = None
+            # The entry was unloaded, or set up again, since: this wait is not its own.
+            if hass.data.get(DOMAIN, {}).get(entry.entry_id) is not entry_data:
+                return
+            entry_data["other_side_grace_over"] = True
+            if entry_data.get("unloading"):
+                # The time is up while the entry is on its way out. If the unload fails,
+                # the tidying up is done then.
+                entry_data["other_side_grace_missed"] = True
+                return
+            hass.async_create_background_task(
+                handle_apis_changed(hass, entry, entry_data.get("apis", {})),
+                "hass.agent-other-side-grace",
+            )
+
+        entry_data["other_side_grace"] = async_call_later(hass, OTHER_SIDE_GRACE, _over)
+
+    return False
+
+
+@callback
+def _drop_other_side_grace(entry_data: dict[str, Any]) -> None:
+    """Stop waiting for the other side."""
+    cancel = entry_data.get("other_side_grace")
+    if cancel is not None:
+        cancel()
+        entry_data["other_side_grace"] = None
 
 
 async def _async_forward_once(
@@ -616,7 +694,8 @@ async def _async_update_button_platform(
         and previous_signature == command_signature
         and previous_custom_signature == custom_command_signature
     ):
-        _async_remove_inactive_button_entities(hass, entry, active_commands, active_custom_ids)
+        if _both_sides_known(entry, entry_data):
+            _async_remove_inactive_button_entities(hass, entry, active_commands, active_custom_ids)
         return
 
     if is_loaded:
@@ -628,7 +707,8 @@ async def _async_update_button_platform(
 
         loaded["button"] = False
 
-    _async_remove_inactive_button_entities(hass, entry, active_commands, active_custom_ids)
+    if _both_sides_known(entry, entry_data):
+        _async_remove_inactive_button_entities(hass, entry, active_commands, active_custom_ids)
     entry_data[BUTTON_COMMANDS_STORAGE_KEY] = command_signature
     entry_data[CUSTOM_COMMANDS_STORAGE_KEY] = custom_command_signature
 
@@ -651,7 +731,12 @@ async def _async_update_sensor_platform(
     custom_sensors: tuple[tuple[str, str, str, str, str | None, str | None, str | None, str | None], ...],
     standard_sensors: tuple[tuple[str, str], ...],
 ) -> None:
-    """Load, unload, or reload sensor entities when custom sensors change."""
+    """Load or unload the sensor entities, or bring them in line with a changed list.
+
+    A changed list is applied in place: the sensors nothing changed about stay as they
+    are, without a moment of being unavailable. The display light and the audio selects
+    are built from sensor keys, so they follow in the same way.
+    """
     entry_data = hass.data[DOMAIN][entry.entry_id]
     loaded = entry_data["loaded"]
     is_loaded = loaded.get("sensor", False)
@@ -659,10 +744,29 @@ async def _async_update_sensor_platform(
     previous_standard_signature = tuple(entry_data.get(STANDARD_SENSORS_STORAGE_KEY, ()))
     active_sensor_ids = {sensor[0] for sensor in custom_sensors}
     active_standard_keys = {sensor[0] for sensor in standard_sensors}
+    # Not on the word of one side alone, right after a start: the other one's sensors
+    # would be taken out of Home Assistant and made again a moment later.
+    may_remove = _both_sides_known(entry, entry_data)
 
-    if should_load and is_loaded and previous_custom_signature == custom_sensors and previous_standard_signature == standard_sensors:
-        _async_remove_inactive_custom_sensor_entities(hass, entry, active_sensor_ids)
-        _async_remove_inactive_standard_sensor_entities(hass, entry, active_standard_keys)
+    if should_load and is_loaded:
+        if (
+            previous_custom_signature != custom_sensors
+            or previous_standard_signature != standard_sensors
+            or entry_data.get("sensor_lists_pending")
+        ):
+            entry_data[CUSTOM_SENSORS_STORAGE_KEY] = custom_sensors
+            entry_data[STANDARD_SENSORS_STORAGE_KEY] = standard_sensors
+            # Received is not applied: if a platform fails on the way, the same lists
+            # coming again are not taken for done.
+            entry_data["sensor_lists_pending"] = True
+            for live in list(entry_data.get(LIVE_ENTITIES_KEY, {}).values()):
+                await live.async_apply()
+            entry_data["sensor_lists_pending"] = False
+            # Who feeds a sensor that stayed may have changed with the lists.
+            async_dispatcher_send(hass, availability_signal(entry.entry_id), entry_data.get("available", True))
+        if may_remove:
+            _async_remove_inactive_custom_sensor_entities(hass, entry, active_sensor_ids)
+            _async_remove_inactive_standard_sensor_entities(hass, entry, active_standard_keys)
         async_dispatcher_send(hass, SIGNAL_SENSORS_UPDATED.format(entry.entry_id))
         return
 
@@ -681,8 +785,9 @@ async def _async_update_sensor_platform(
         # the entities by the time it returns.
         loaded["sensor"] = False
 
-    _async_remove_inactive_custom_sensor_entities(hass, entry, active_sensor_ids)
-    _async_remove_inactive_standard_sensor_entities(hass, entry, active_standard_keys)
+    if may_remove:
+        _async_remove_inactive_custom_sensor_entities(hass, entry, active_sensor_ids)
+        _async_remove_inactive_standard_sensor_entities(hass, entry, active_standard_keys)
     entry_data[CUSTOM_SENSORS_STORAGE_KEY] = custom_sensors
     entry_data[STANDARD_SENSORS_STORAGE_KEY] = standard_sensors
 
@@ -822,42 +927,45 @@ async def _async_apply_apis(
             and entry.data.get(CONF_URL) is None
         )
 
-        await _async_update_platform(
-            hass,
-            entry,
-            Platform.MEDIA_PLAYER,
-            "media_player",
-            bool(media_player),
-            device_name,
-        )
-        await _async_update_platform(
-            hass,
-            entry,
-            Platform.NOTIFY,
-            "notifications",
-            bool(notifications),
-            device_name,
-        )
-        # The event entities are built at setup: when the list of hotkeys changes while
-        # the platform is loaded, it is reloaded so the entity and its event types follow.
-        loaded = hass.data[DOMAIN][entry.entry_id]["loaded"]
-        hotkeys_changed = entry_data.get("hotkey_signature") != hotkey_signature
-        # Unloaded only, not removed from the registry: the entities come straight back.
-        if (
-            loaded.get("event", False)
-            and hotkeys_changed
-            and await hass.config_entries.async_forward_entry_unload(entry, Platform.EVENT)
-        ):
-            loaded["event"] = False
-        entry_data["hotkey_signature"] = hotkey_signature
-        await _async_update_platform(
-            hass,
-            entry,
-            Platform.EVENT,
-            "event",
-            bool(notification_events) or has_hotkeys,
-            device_name,
-        )
+        # What only the tray app offers is left as it is until the tray app is known.
+        tray_app_known = _tray_app_known(entry_data, apis)
+        if tray_app_known:
+            await _async_update_platform(
+                hass,
+                entry,
+                Platform.MEDIA_PLAYER,
+                "media_player",
+                bool(media_player),
+                device_name,
+            )
+            await _async_update_platform(
+                hass,
+                entry,
+                Platform.NOTIFY,
+                "notifications",
+                bool(notifications),
+                device_name,
+            )
+            # The event entities are built at setup: when the list of hotkeys changes while
+            # the platform is loaded, it is reloaded so the entity and its event types follow.
+            loaded = hass.data[DOMAIN][entry.entry_id]["loaded"]
+            hotkeys_changed = entry_data.get("hotkey_signature") != hotkey_signature
+            # Unloaded only, not removed from the registry: the entities come straight back.
+            if (
+                loaded.get("event", False)
+                and hotkeys_changed
+                and await hass.config_entries.async_forward_entry_unload(entry, Platform.EVENT)
+            ):
+                loaded["event"] = False
+            entry_data["hotkey_signature"] = hotkey_signature
+            await _async_update_platform(
+                hass,
+                entry,
+                Platform.EVENT,
+                "event",
+                bool(notification_events) or has_hotkeys,
+                device_name,
+            )
         await _async_update_sensor_platform(
             hass,
             entry,
@@ -874,7 +982,7 @@ async def _async_apply_apis(
             # announcement that did come is its word, also one with nothing in it. The values
             # come with the tray app's sensor data, so with those sensors off there are no devices.
             None
-            if not apis and not entry_data.get("tray_app_heard")
+            if not tray_app_known
             else normalize_audio_devices(apis.get("audio_devices"))
             if apis.get("system_sensors", False)
             else (),
@@ -887,14 +995,15 @@ async def _async_apply_apis(
             button_commands,
             custom_commands,
         )
-        await _async_update_platform(
-            hass,
-            entry,
-            Platform.IMAGE,
-            "image",
-            bool(screenshot),
-            device_name,
-        )
+        if tray_app_known:
+            await _async_update_platform(
+                hass,
+                entry,
+                Platform.IMAGE,
+                "image",
+                bool(screenshot),
+                device_name,
+            )
         async_dispatcher_send(hass, _button_update_signal(entry.entry_id))
 
 
@@ -1162,7 +1271,7 @@ def _register_ws_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
         update_device_info(hass, entry, data)
         _async_store_device_data(hass, entry, data)
         hass.data[DOMAIN][entry.entry_id]["apis"] = apis
-        hass.data[DOMAIN][entry.entry_id]["tray_app_heard"] = True
+        _async_side_heard(hass, entry, "tray_app")
         hass.async_create_background_task(
             handle_apis_changed(hass, entry, apis), "hass.agent-ws-device"
         )
@@ -1184,6 +1293,7 @@ def _register_ws_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
 
         entry_data = hass.data[DOMAIN][entry.entry_id]
         entry_data["service"] = status
+        _async_side_heard(hass, entry, "service", status.get("online") is True)
         hass.data[DOMAIN].setdefault(SERVICE_STATUS_STORAGE_KEY, {})[entry.title] = status
         # The service going up or down changes whether the device is reachable at all.
         _refresh_availability(hass, entry)
@@ -1444,7 +1554,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             update_device_info(hass, entry, payload)
 
             hass.data[DOMAIN][entry.entry_id]["apis"] = apis
-            hass.data[DOMAIN][entry.entry_id]["tray_app_heard"] = True
+            _async_side_heard(hass, entry, "tray_app")
             if cached != apis:
                 hass.async_create_background_task(handle_apis_changed(hass, entry, apis), "hass.agent-mqtt")
             else:
@@ -1474,6 +1584,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             previous_standard_sensors = _normalize_standard_sensors(entry_data.get("service", {}).get("standard_sensors"))
             previous_custom_commands = _normalize_custom_commands(entry_data.get("service", {}).get("custom_commands"))
             entry_data["service"] = payload
+            # With both sides heard, what nobody names can go: looked at also when the
+            # service's own word changed nothing.
+            now_both_known = _async_side_heard(hass, entry, "service", payload.get("online") is True)
             hass.data[DOMAIN].setdefault(SERVICE_STATUS_STORAGE_KEY, {})[device_name] = payload
             # The service going up or down changes whether the device is reachable at all.
             _refresh_availability(hass, entry)
@@ -1485,7 +1598,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             standard_sensors = _normalize_standard_sensors(payload.get("standard_sensors"))
             custom_commands = _normalize_custom_commands(payload.get("custom_commands"))
             if (
-                previous_online != online
+                now_both_known
+                # A sensor list that failed on the way: this word, the same as the last one, tries it again.
+                or entry_data.get("sensor_lists_pending")
+                or previous_online != online
                 or previous_commands != commands
                 or previous_system_sensors != system_sensors
                 or previous_custom_sensors != custom_sensors
@@ -1637,6 +1753,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # And an update state that still waits for its retry.
     _drop_update_state_retry(hass, entry)
 
+    # From here until the entry is gone, or the unload has failed.
+    entry_data["unloading"] = True
+
     loaded = entry_data.get("loaded", None)
 
     if loaded is not None:
@@ -1672,6 +1791,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 _logger.debug("unloaded platforms %s for: %s [%s]", platforms_to_unload, entry.title, entry.unique_id)
             else:
                 _logger.warning("failed to unload platforms %s for: %s [%s]", platforms_to_unload, entry.title, entry.unique_id)
+                entry_data["unloading"] = False
+                if entry_data.pop("other_side_grace_missed", False):
+                    hass.async_create_background_task(
+                        handle_apis_changed(hass, entry, entry_data.get("apis", {})),
+                        "hass.agent-other-side-grace",
+                    )
                 return False
     else:
         _logger.warning("config entry (%s) has no apis loaded?", entry.unique_id)
@@ -1690,6 +1815,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         for unsub in entry_data.get("ws_unsubs", []):
             unsub()
 
+    # Last, with the platforms down and nobody listening any more: a word that came
+    # while the platforms were unloading cannot start the wait again after this.
+    _drop_other_side_grace(entry_data)
     hass.data[DOMAIN].pop(entry.entry_id, None)
 
     return True

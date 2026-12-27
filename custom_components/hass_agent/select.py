@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Hashable
 from typing import Any
 
 from homeassistant.components import mqtt
@@ -20,10 +21,12 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .entity import HassAgentAvailableEntity, async_get_agent_device
+from .live_entities import async_setup_live_entities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,9 +43,18 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> bool:
     """Set up the audio device selects the client advertises a sensor for."""
+    if async_get_agent_device(hass, entry) is None:
+        return False
+
+    await async_setup_live_entities(hass, entry, lambda: _wanted_selects(hass, entry))
+    return True
+
+
+def _wanted_selects(hass: HomeAssistant, entry: ConfigEntry) -> list[tuple[Hashable, Entity]]:
+    """The audio device selects the PC advertises a sensor for."""
     device = async_get_agent_device(hass, entry)
     if device is None:
-        return False
+        return []
 
     signature = hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("standard_sensors", ())
     advertised = {
@@ -51,12 +63,11 @@ async def async_setup_entry(
         if isinstance(item, (tuple, list)) and len(item) == 2
     }
 
-    async_add_entities(
-        HassAgentAudioSelect(entry.entry_id, entry.unique_id, device, *definition)
+    return [
+        (definition[0], HassAgentAudioSelect(entry.entry_id, entry.unique_id, device, *definition))
         for definition in AUDIO_SELECTS
         if definition[0] in advertised
-    )
-    return True
+    ]
 
 
 class HassAgentAudioSelect(HassAgentAvailableEntity, SelectEntity):

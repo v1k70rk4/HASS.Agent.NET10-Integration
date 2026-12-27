@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import struct
 import zlib
 from http import HTTPStatus
@@ -106,7 +107,7 @@ async def _picture(hass: HomeAssistant, hass_client, entity_id: str) -> tuple[in
 
 
 async def test_the_command_brings_a_button_and_an_image(hass: HomeAssistant, mqtt_mock) -> None:
-    entry = await _pc(hass, "lock", "screenshot")
+    await _pc(hass, "lock", "screenshot")
 
     assert _entity_id(hass, "button") is not None
     image = _entity_id(hass, "image")
@@ -114,9 +115,13 @@ async def test_the_command_brings_a_button_and_an_image(hass: HomeAssistant, mqt
     # Nothing was asked for yet: there is no picture to show.
     assert hass.states.get(image).state == STATE_UNKNOWN
 
-    # Unticked on the PC, both go.
-    await handle_apis_changed(hass, entry, _apis("lock"))
-    await hass.async_block_till_done()
+    # Unticked on the PC, both go. The PC says so itself: the service has spoken, and
+    # then the tray app, so nothing is left to wait for.
+    async_fire_mqtt_message(hass, f"hass.agent/system/{SERIAL}/state", json.dumps({"online": True}))
+    async_fire_mqtt_message(
+        hass, f"hass.agent/devices/{SERIAL}", json.dumps({"serial_number": SERIAL, "device": DEVICE, "apis": _apis("lock")})
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert _entity_id(hass, "button") is None
     assert _entity_id(hass, "image") is None
 
