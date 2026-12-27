@@ -2,6 +2,16 @@
 
 Every release of the HASS.Agent .NET10 integration, newest first. The Windows client has its own [changelog](https://github.com/v1k70rk4/HASS.Agent.NET10/blob/main/CHANGELOG.md).
 
+## 10.15.0-beta.1
+
+> **Beta.** Going with the Windows client [10.15.0-beta.1](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.15.0-beta.1): a volume and a mute entity for each audio device chosen in the client, and the monitor, the position and the size of the client's notification window as fields of their own. Works with every supported Windows client. In the Marketplace: open the integration and choose **Include pre-releases** in its menu, then install 10.15.0-beta.1 when it is offered as an update. In HACS (Home Assistant before 2026.11): choose **Redownload**, then **Need a different version?**, and pick **10.15.0-beta.1** under **Release**. Restart Home Assistant afterwards.
+
+- **New: a volume and a mute for each audio device chosen in the client.** The Windows client 10.15.0-beta.1 lets you tick outputs and microphones on its **Media player** page. Each ticked device gets a `number` entity for its volume (0 to 100 percent) and a `switch` for its mute, on the PC's device in Home Assistant. They come and go without a restart of Home Assistant, and a change of the list leaves the PC's other entities alone. A device that is not connected shows as unavailable. The mute shows what the PC reports, not what was asked for, and after the tray app was away there is no reading until new data comes. They need the tray app's *System sensors*.
+- **New: `monitor`, `position` and `size` as fields of `hass_agent.send_notification`.** The three choices for the client's own notification window (client 10.15.0-beta.1) have inputs of their own in the action's editor, next to `style`. Inside `data` they work as before, and a field given on its own wins. A position or a size that is not in the list is refused, as a wrong `style` is. A Windows notification follows none of them.
+- **Fixed: the Repairs text in Simplified Chinese had no link.** The text about an old client missed its `{issue_url}` placeholder, by @RockJesus in [#108](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/pull/108), thank you! A test now checks the placeholders of every language.
+- **Hungarian: the Marketplace keeps its name** in the Repairs text.
+- **The tests run against Home Assistant 2026.12.3.**
+
 ## 10.14.1
 
 Going with the Windows client [10.14.1](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.14.1): over the HA API the cover of what plays comes through a command of its own and no longer as an event, which Home Assistant's recorder warned about in its log. Works with every supported Windows client. Update in the Marketplace (HACS in Home Assistant before 2026.11) and restart Home Assistant.

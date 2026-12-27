@@ -31,7 +31,7 @@ It is the matching Home Assistant side for the modern **HASS.Agent .NET10** Wind
 >
 > If you want to keep using the old HASS.Agent client, switch to the **[`legacy` branch](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/tree/legacy)** of this integration. The legacy branch works with Home Assistant 2026.6+ and the original pre-.NET10 HASS.Agent, but it is **no longer maintained**.
 
-> **Stable:** [10.14.1](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/releases/latest) &nbsp;·&nbsp; [What changed](#changelog) &nbsp;·&nbsp; [Full changelog](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/blob/main/CHANGELOG.md)
+> **Stable:** [10.14.1](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/releases/latest) &nbsp;·&nbsp; **Beta:** [10.15.0-beta.1](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/releases/tag/v10.15.0-beta.1) &nbsp;·&nbsp; [What changed](#changelog) &nbsp;·&nbsp; [Full changelog](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/blob/main/CHANGELOG.md)
 
 <p align="center"><img src="https://raw.githubusercontent.com/v1k70rk4/HASS.Agent.NET10-Integration/main/images/ha-device.png" width="800" alt="A Windows PC as a device in Home Assistant: media player, audio output select and command buttons"></p>
 
@@ -183,8 +183,8 @@ When connected via MQTT or HA API, the integration creates the following entitie
 | `button` | System commands | Lock, sleep, shutdown, restart, volume, etc. |
 | `select` | Audio output / input | Chooses the default playback and recording device (client 10.9.0+, the matching *Audio output device* / *Audio input device* sensor enabled) |
 | `light` | Display | Screen brightness where the display can be dimmed; off switches the monitor off, on wakes it (client 10.9.0+, *Display brightness* sensor enabled) |
-| `number` | Audio device volume | The volume, in percent, of each output and microphone ticked in the Windows client under *Volume and mute in Home Assistant* (client 10.14.2+, the tray app's *System sensors* switched on) |
-| `switch` | Audio device mute | Mutes such a device. Both are unavailable while the device is not connected (client 10.14.2+, the tray app's *System sensors* switched on) |
+| `number` | Audio device volume | The volume, in percent, of each output and microphone ticked in the Windows client under *Volume and mute in Home Assistant* (client 10.15.0+, the tray app's *System sensors* switched on) |
+| `switch` | Audio device mute | Mutes such a device. Both are unavailable while the device is not connected (client 10.15.0+, the tray app's *System sensors* switched on) |
 | `image` | Screenshot | The last screenshot of the PC, taken when its *Take a screenshot* button is pressed and never on its own (client 10.13.1+, the command ticked on the PC; it is off by default) |
 | `update` | App update | Shows available HASS.Agent .NET10 updates and installs them on request; a PC set to *Updates only at this PC* (client 10.13.1+, set in the Windows app) shows the new version without the Install button |
 
@@ -269,9 +269,9 @@ Besides `message` and `title`, the action has these fields; in the Home Assistan
 | `inputs` | Text fields, each with an `id` and a `title` (the hint in the empty field). Up to five. What was typed comes back with the pressed button, in `input`, by id. Client 10.9.0+. |
 | `duration` | Seconds on screen, 1 to 60 (default 10). |
 | `style` | `toast` (a Windows notification) or `window` (the client's own always-visible window), for this one notification. Without it the client's own setting decides. Client 10.9.0+. |
-| `monitor` | The monitor the client's own window opens on: `primary`, `pointer`, or a monitor by its name or number (client 10.14.2+). |
-| `position` | Where on its monitor the own window stands: `bottom_right`, `bottom_left`, `top_right`, `top_left` or `center` (client 10.14.2+). |
-| `size` | How big the own window is: `normal`, `large` or `extra_large` (client 10.14.2+). A Windows notification follows none of these three. |
+| `monitor` | The monitor the client's own window opens on: `primary`, `pointer`, or a monitor by its name or number (client 10.15.0+). |
+| `position` | Where on its monitor the own window stands: `bottom_right`, `bottom_left`, `top_right`, `top_left` or `center` (client 10.15.0+). |
+| `size` | How big the own window is: `normal`, `large` or `extra_large` (client 10.15.0+). A Windows notification follows none of these three. |
 
 > `image`, `inputs` and `style` need the integration and the client 10.9.0 or newer. An older client shows the notification without them.
 
@@ -424,6 +424,16 @@ The first time the integration runs with this, an update a PC already offers is 
 ---
 
 ## Changelog
+
+### 10.15.0-beta.1
+
+> **Beta.** Going with the Windows client [10.15.0-beta.1](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.15.0-beta.1): a volume and a mute entity for each audio device chosen in the client, and the monitor, the position and the size of the client's notification window as fields of their own. Works with every supported Windows client. In the Marketplace: open the integration and choose **Include pre-releases** in its menu, then install 10.15.0-beta.1 when it is offered as an update. In HACS (Home Assistant before 2026.11): choose **Redownload**, then **Need a different version?**, and pick **10.15.0-beta.1** under **Release**. Restart Home Assistant afterwards.
+
+- **New: a volume and a mute for each audio device chosen in the client.** The Windows client 10.15.0-beta.1 lets you tick outputs and microphones on its **Media player** page. Each ticked device gets a `number` entity for its volume (0 to 100 percent) and a `switch` for its mute, on the PC's device in Home Assistant. They come and go without a restart of Home Assistant, and a change of the list leaves the PC's other entities alone. A device that is not connected shows as unavailable. The mute shows what the PC reports, not what was asked for, and after the tray app was away there is no reading until new data comes. They need the tray app's *System sensors*.
+- **New: `monitor`, `position` and `size` as fields of `hass_agent.send_notification`.** The three choices for the client's own notification window (client 10.15.0-beta.1) have inputs of their own in the action's editor, next to `style`. Inside `data` they work as before, and a field given on its own wins. A position or a size that is not in the list is refused, as a wrong `style` is. A Windows notification follows none of them.
+- **Fixed: the Repairs text in Simplified Chinese had no link.** The text about an old client missed its `{issue_url}` placeholder, by @RockJesus in [#108](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/pull/108), thank you! A test now checks the placeholders of every language.
+- **Hungarian: the Marketplace keeps its name** in the Repairs text.
+- **The tests run against Home Assistant 2026.12.3.**
 
 ### 10.14.1
 
