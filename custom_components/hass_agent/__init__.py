@@ -42,6 +42,11 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from . import ws_commands
+from .audio_devices import (
+    AUDIO_DEVICES_STORAGE_KEY,
+    audio_device_key,
+    normalize_audio_devices,
+)
 from .const import (
     CONF_COMMAND,
     CONF_COMMENT,
@@ -73,9 +78,12 @@ PLATFORMS: list[Platform] = [
     Platform.SELECT,
     Platform.BUTTON,
     Platform.IMAGE,
+    Platform.NUMBER,
+    Platform.SWITCH,
 ]
-# Loaded and unloaded together: the light and the selects exist for sensor keys.
-SENSOR_PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.LIGHT, Platform.SELECT]
+# Loaded and unloaded together: the light and the selects exist for sensor keys, and the
+# volume and mute of the chosen audio devices come with the tray app's sensor data.
+SENSOR_PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.LIGHT, Platform.SELECT, Platform.NUMBER, Platform.SWITCH]
 SERVICE_SEND_NOTIFICATION = "send_notification"
 SERVICE_EXECUTE_COMMAND = "execute_command"
 SERVICE_SET_APP_VOLUME = "set_app_volume"
@@ -566,6 +574,22 @@ def _async_remove_inactive_standard_sensor_entities(
             entity_registry.async_remove(entity.entity_id)
 
 
+def _async_remove_inactive_audio_device_entities(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    active_audio_keys: set[str],
+) -> None:
+    """Remove the volume and mute entities of audio devices that are no longer chosen."""
+    entity_registry = er.async_get(hass)
+
+    for entity in list(er.async_entries_for_config_entry(entity_registry, entry.entry_id)):
+        if entity.domain not in (Platform.NUMBER.value, Platform.SWITCH.value):
+            continue
+        prefix = f"{entity.domain}_{entry.unique_id}_audio_"
+        if entity.unique_id.startswith(prefix) and entity.unique_id.removeprefix(prefix) not in active_audio_keys:
+            entity_registry.async_remove(entity.entity_id)
+
+
 async def _async_update_button_platform(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -623,6 +647,7 @@ async def _async_update_sensor_platform(
     device_name: str,
     custom_sensors: tuple[tuple[str, str, str, str, str | None, str | None, str | None, str | None], ...],
     standard_sensors: tuple[tuple[str, str], ...],
+    audio_devices: tuple[tuple[str, str, str], ...] = (),
 ) -> None:
     """Load, unload, or reload sensor entities when custom sensors change."""
     entry_data = hass.data[DOMAIN][entry.entry_id]
@@ -630,12 +655,21 @@ async def _async_update_sensor_platform(
     is_loaded = loaded.get("sensor", False)
     previous_custom_signature = tuple(entry_data.get(CUSTOM_SENSORS_STORAGE_KEY, ()))
     previous_standard_signature = tuple(entry_data.get(STANDARD_SENSORS_STORAGE_KEY, ()))
+    previous_audio_signature = tuple(entry_data.get(AUDIO_DEVICES_STORAGE_KEY, ()))
     active_sensor_ids = {sensor[0] for sensor in custom_sensors}
     active_standard_keys = {sensor[0] for sensor in standard_sensors}
+    active_audio_keys = {audio_device_key(device[0]) for device in audio_devices}
 
-    if should_load and is_loaded and previous_custom_signature == custom_sensors and previous_standard_signature == standard_sensors:
+    if (
+        should_load
+        and is_loaded
+        and previous_custom_signature == custom_sensors
+        and previous_standard_signature == standard_sensors
+        and previous_audio_signature == audio_devices
+    ):
         _async_remove_inactive_custom_sensor_entities(hass, entry, active_sensor_ids)
         _async_remove_inactive_standard_sensor_entities(hass, entry, active_standard_keys)
+        _async_remove_inactive_audio_device_entities(hass, entry, active_audio_keys)
         async_dispatcher_send(hass, SIGNAL_SENSORS_UPDATED.format(entry.entry_id))
         return
 
@@ -656,8 +690,10 @@ async def _async_update_sensor_platform(
 
     _async_remove_inactive_custom_sensor_entities(hass, entry, active_sensor_ids)
     _async_remove_inactive_standard_sensor_entities(hass, entry, active_standard_keys)
+    _async_remove_inactive_audio_device_entities(hass, entry, active_audio_keys)
     entry_data[CUSTOM_SENSORS_STORAGE_KEY] = custom_sensors
     entry_data[STANDARD_SENSORS_STORAGE_KEY] = standard_sensors
+    entry_data[AUDIO_DEVICES_STORAGE_KEY] = audio_devices
 
     if should_load:
         _logger.debug("loading sensor for device: %s [%s]", device_name, entry.unique_id)
@@ -798,6 +834,8 @@ async def _async_apply_apis(
             device_name,
             custom_sensors,
             standard_sensors,
+            # They come with the tray app's sensor data, so there are none without that.
+            normalize_audio_devices(apis.get("audio_devices")) if apis.get("system_sensors", False) else (),
         )
         await _async_update_button_platform(
             hass,

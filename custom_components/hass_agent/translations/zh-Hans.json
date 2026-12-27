@@ -96,6 +96,16 @@
         "name": "组合键"
       }
     },
+    "number": {
+      "audio_device_volume": {
+        "name": "{device} 音量"
+      }
+    },
+    "switch": {
+      "audio_device_mute": {
+        "name": "{device} 静音"
+      }
+    },
     "select": {
       "audio_output": {
         "name": "音频输出"

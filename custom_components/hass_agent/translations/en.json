@@ -96,6 +96,16 @@
         "name": "Hotkeys"
       }
     },
+    "number": {
+      "audio_device_volume": {
+        "name": "{device} volume"
+      }
+    },
+    "switch": {
+      "audio_device_mute": {
+        "name": "{device} mute"
+      }
+    },
     "select": {
       "audio_output": {
         "name": "Audio output"
