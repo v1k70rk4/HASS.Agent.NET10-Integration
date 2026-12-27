@@ -6,9 +6,11 @@ import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 
+from custom_components.hass_agent import NOTIFICATION_WINDOW_FIELDS
 from custom_components.hass_agent.const import CONF_HA_API, DOMAIN
 from custom_components.hass_agent.notify import HassAgentNotifyEntity, _prepare_image
 
@@ -115,6 +117,42 @@ async def test_fields_of_their_own_win_over_data(hass: HomeAssistant, signing) -
     assert payload["message"] == "Somebody is at the door"
     assert payload["title"] == "Home Assistant"
     assert payload["data"] == {"style": "window", "duration": 5, "actions": [{"action": "open", "title": "Open"}]}
+
+
+async def test_the_window_fields_go_to_the_client_and_win_over_data(hass: HomeAssistant, signing) -> None:
+    entity = _entity(hass, **{CONF_HA_API: True})
+    events = async_capture_events(hass, "hass_agent_command")
+
+    await entity.async_send_hass_agent_notification(
+        "Somebody is at the door",
+        None,
+        {"monitor": "primary", "position": "top_left", "size": "normal"},
+        monitor="pointer",
+        position="center",
+        size=None,               # not given in the action: the value in data stays
+    )
+    await hass.async_block_till_done()
+
+    assert len(events) == 1
+    assert events[0].data["payload"]["data"] == {"monitor": "pointer", "position": "center", "size": "normal"}
+
+
+def test_the_action_takes_a_monitor_by_name_or_number_and_known_positions_and_sizes() -> None:
+    schema = vol.Schema(NOTIFICATION_WINDOW_FIELDS)
+
+    assert schema({"monitor": "LG IPS FULLHD", "position": "bottom_left", "size": "extra_large"}) == {
+        "monitor": "LG IPS FULLHD",
+        "position": "bottom_left",
+        "size": "extra_large",
+    }
+    # A number is the screen's number; the client reads it as text.
+    assert schema({"monitor": 2}) == {"monitor": "2"}
+    assert schema({}) == {}
+    assert sorted(str(key) for key in NOTIFICATION_WINDOW_FIELDS) == ["monitor", "position", "size"]
+
+    for wrong in ({"position": "left"}, {"position": "Top Left"}, {"size": "huge"}, {"size": 2}, {"monitor": ["LG"]}):
+        with pytest.raises(vol.Invalid):
+            schema(wrong)
 
 
 async def test_ha_api_only_pc_gets_no_mqtt_message(hass: HomeAssistant, signing) -> None:

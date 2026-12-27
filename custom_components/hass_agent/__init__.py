@@ -79,6 +79,16 @@ SENSOR_PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.LIGHT, Platform.SE
 SERVICE_SEND_NOTIFICATION = "send_notification"
 SERVICE_EXECUTE_COMMAND = "execute_command"
 SERVICE_SET_APP_VOLUME = "set_app_volume"
+
+# Where the client's own notification window opens, and how big (client 10.14.2+). A monitor is
+# its name or its number, which the client reads; the other two are one of a few words.
+NOTIFICATION_POSITIONS = ["bottom_right", "bottom_left", "top_right", "top_left", "center"]
+NOTIFICATION_SIZES = ["normal", "large", "extra_large"]
+NOTIFICATION_WINDOW_FIELDS = {
+    vol.Optional("monitor"): cv.string,
+    vol.Optional("position"): vol.In(NOTIFICATION_POSITIONS),
+    vol.Optional("size"): vol.In(NOTIFICATION_SIZES),
+}
 CONF_APP = "app"
 CONF_VOLUME = "volume"
 CONF_MUTED = "muted"
@@ -1789,6 +1799,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             vol.Optional("image"): cv.string,
             vol.Optional("style"): vol.In(["toast", "window"]),
             vol.Optional("duration"): vol.All(vol.Coerce(int), vol.Range(min=1, max=60)),
+            **NOTIFICATION_WINDOW_FIELDS,
             vol.Optional("actions"): vol.All(
                 cv.ensure_list,
                 vol.Length(max=5),

@@ -170,6 +170,18 @@
           "name": "Style",
           "description": "How this notification is shown. Without it the setting in the Windows client decides. Client 10.9.0+."
         },
+        "monitor": {
+          "name": "Monitor",
+          "description": "The monitor the own window opens on: primary, pointer (the one with the mouse pointer), or a monitor by its name or number. Without it the setting in the Windows client decides. Client 10.14.2+."
+        },
+        "position": {
+          "name": "Position",
+          "description": "Where on its monitor the own window stands. Without it the setting in the Windows client decides. Client 10.14.2+."
+        },
+        "size": {
+          "name": "Size",
+          "description": "How big the own window is, with everything in it. Without it the setting in the Windows client decides. Client 10.14.2+."
+        },
         "duration": {
           "name": "Duration",
           "description": "Seconds on screen, 1 to 60. A Windows notification knows a short and a long length; above 10 the long one is used."
@@ -247,6 +259,22 @@
       "options": {
         "toast": "Windows notification",
         "window": "Own window (always visible)"
+      }
+    },
+    "notification_position": {
+      "options": {
+        "bottom_right": "Bottom right",
+        "bottom_left": "Bottom left",
+        "top_right": "Top right",
+        "top_left": "Top left",
+        "center": "Center"
+      }
+    },
+    "notification_size": {
+      "options": {
+        "normal": "Normal",
+        "large": "Large",
+        "extra_large": "Extra large"
       }
     },
     "system_command": {

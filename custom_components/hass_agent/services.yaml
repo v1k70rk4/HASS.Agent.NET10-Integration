@@ -52,6 +52,28 @@ send_notification:
           options:
             - toast
             - window
+    monitor:
+      example: pointer
+      selector:
+        text:
+    position:
+      selector:
+        select:
+          translation_key: notification_position
+          options:
+            - bottom_right
+            - bottom_left
+            - top_right
+            - top_left
+            - center
+    size:
+      selector:
+        select:
+          translation_key: notification_size
+          options:
+            - normal
+            - large
+            - extra_large
     duration:
       selector:
         number:

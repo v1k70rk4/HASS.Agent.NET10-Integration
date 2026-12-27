@@ -170,6 +170,18 @@
           "name": "通知渠道",
           "description": "可指定通知的显示方式(如Windows原生通知或独立窗口通知)，未指定时则由应用的设置决定。需要应用版本10.9.0+."
         },
+        "monitor": {
+          "name": "显示器",
+          "description": "独立窗口显示在哪个显示器上：primary(主显示器)、pointer(鼠标指针所在的显示器)，或显示器的名称或编号。未指定时则由应用的设置决定。需要应用版本10.14.2+."
+        },
+        "position": {
+          "name": "窗口位置",
+          "description": "独立窗口在显示器上的位置。未指定时则由应用的设置决定。需要应用版本10.14.2+."
+        },
+        "size": {
+          "name": "窗口大小",
+          "description": "独立窗口的大小，窗口中的文字和按钮也会随之缩放。未指定时则由应用的设置决定。需要应用版本10.14.2+."
+        },
         "duration": {
           "name": "持续时间",
           "description": "通知持续显示的秒数，可指定1至60中的任意值，Windows原生通知则分为短时长和长时长通知，若超过10秒，Windows原生通知会使用长时长。"
@@ -247,6 +259,22 @@
       "options": {
         "toast": "Windows通知",
         "window": "独立窗口(始终可见)"
+      }
+    },
+    "notification_position": {
+      "options": {
+        "bottom_right": "右下角",
+        "bottom_left": "左下角",
+        "top_right": "右上角",
+        "top_left": "左上角",
+        "center": "居中"
+      }
+    },
+    "notification_size": {
+      "options": {
+        "normal": "标准",
+        "large": "大",
+        "extra_large": "特大"
       }
     },
     "system_command": {
