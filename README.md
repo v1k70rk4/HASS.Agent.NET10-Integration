@@ -183,6 +183,8 @@ When connected via MQTT or HA API, the integration creates the following entitie
 | `button` | System commands | Lock, sleep, shutdown, restart, volume, etc. |
 | `select` | Audio output / input | Chooses the default playback and recording device (client 10.9.0+, the matching *Audio output device* / *Audio input device* sensor enabled) |
 | `light` | Display | Screen brightness where the display can be dimmed; off switches the monitor off, on wakes it (client 10.9.0+, *Display brightness* sensor enabled) |
+| `number` | Audio device volume | The volume, in percent, of each output and microphone ticked in the Windows client under *Volume and mute in Home Assistant* (client 10.14.2+, the tray app's *System sensors* switched on) |
+| `switch` | Audio device mute | Mutes such a device. Both are unavailable while the device is not connected (client 10.14.2+, the tray app's *System sensors* switched on) |
 | `image` | Screenshot | The last screenshot of the PC, taken when its *Take a screenshot* button is pressed and never on its own (client 10.13.1+, the command ticked on the PC; it is off by default) |
 | `update` | App update | Shows available HASS.Agent .NET10 updates and installs them on request; a PC set to *Updates only at this PC* (client 10.13.1+, set in the Windows app) shows the new version without the Install button |
 
@@ -267,6 +269,9 @@ Besides `message` and `title`, the action has these fields; in the Home Assistan
 | `inputs` | Text fields, each with an `id` and a `title` (the hint in the empty field). Up to five. What was typed comes back with the pressed button, in `input`, by id. Client 10.9.0+. |
 | `duration` | Seconds on screen, 1 to 60 (default 10). |
 | `style` | `toast` (a Windows notification) or `window` (the client's own always-visible window), for this one notification. Without it the client's own setting decides. Client 10.9.0+. |
+| `monitor` | The monitor the client's own window opens on: `primary`, `pointer`, or a monitor by its name or number (client 10.14.2+). |
+| `position` | Where on its monitor the own window stands: `bottom_right`, `bottom_left`, `top_right`, `top_left` or `center` (client 10.14.2+). |
+| `size` | How big the own window is: `normal`, `large` or `extra_large` (client 10.14.2+). A Windows notification follows none of these three. |
 
 > `image`, `inputs` and `style` need the integration and the client 10.9.0 or newer. An older client shows the notification without them.
 

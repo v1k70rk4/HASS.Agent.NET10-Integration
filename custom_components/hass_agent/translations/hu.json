@@ -96,6 +96,16 @@
         "name": "Gyorsbillentyűk"
       }
     },
+    "number": {
+      "audio_device_volume": {
+        "name": "{device} hangerő"
+      }
+    },
+    "switch": {
+      "audio_device_mute": {
+        "name": "{device} némítás"
+      }
+    },
     "select": {
       "audio_output": {
         "name": "Audio kimenet"

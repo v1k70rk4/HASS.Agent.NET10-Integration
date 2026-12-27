@@ -42,6 +42,11 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from . import ws_commands
+from .audio_devices import (
+    AUDIO_DEVICES_STORAGE_KEY,
+    audio_device_key,
+    normalize_audio_devices,
+)
 from .const import (
     CONF_COMMAND,
     CONF_COMMENT,
@@ -73,9 +78,15 @@ PLATFORMS: list[Platform] = [
     Platform.SELECT,
     Platform.BUTTON,
     Platform.IMAGE,
+    Platform.NUMBER,
+    Platform.SWITCH,
 ]
 # Loaded and unloaded together: the light and the selects exist for sensor keys.
 SENSOR_PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.LIGHT, Platform.SELECT]
+
+# The volume and mute of the chosen audio devices: a group of their own, so a change of
+# that list leaves the sensors, the light and the selects as they are.
+AUDIO_PLATFORMS: list[Platform] = [Platform.NUMBER, Platform.SWITCH]
 SERVICE_SEND_NOTIFICATION = "send_notification"
 SERVICE_EXECUTE_COMMAND = "execute_command"
 SERVICE_SET_APP_VOLUME = "set_app_volume"
@@ -566,6 +577,22 @@ def _async_remove_inactive_standard_sensor_entities(
             entity_registry.async_remove(entity.entity_id)
 
 
+def _async_remove_inactive_audio_device_entities(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    active_audio_keys: set[str],
+) -> None:
+    """Remove the volume and mute entities of audio devices that are no longer chosen."""
+    entity_registry = er.async_get(hass)
+
+    for entity in list(er.async_entries_for_config_entry(entity_registry, entry.entry_id)):
+        if entity.domain not in (Platform.NUMBER.value, Platform.SWITCH.value):
+            continue
+        prefix = f"{entity.domain}_{entry.unique_id}_audio_"
+        if entity.unique_id.startswith(prefix) and entity.unique_id.removeprefix(prefix) not in active_audio_keys:
+            entity_registry.async_remove(entity.entity_id)
+
+
 async def _async_update_button_platform(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -662,6 +689,46 @@ async def _async_update_sensor_platform(
     if should_load:
         _logger.debug("loading sensor for device: %s [%s]", device_name, entry.unique_id)
         await _async_forward_once(hass, entry, list(SENSOR_PLATFORMS), loaded, "sensor")
+
+
+async def _async_update_audio_platform(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    device_name: str,
+    audio_devices: tuple[tuple[str, str, str], ...] | None,
+) -> None:
+    """Load, unload, or reload the volume and mute entities when the chosen devices change.
+
+    None says the tray app has not told yet what it has: at a Home Assistant start the
+    service's status can come before the tray app's capabilities. Nothing is touched then,
+    so the entities in the registry are not removed on a guess and come back as they were.
+    """
+    if audio_devices is None:
+        return
+
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    loaded = entry_data["loaded"]
+    is_loaded = loaded.get("audio", False)
+    should_load = bool(audio_devices)
+
+    if should_load and is_loaded and tuple(entry_data.get(AUDIO_DEVICES_STORAGE_KEY, ())) == audio_devices:
+        return
+
+    if is_loaded:
+        _logger.debug("unloading audio devices for device: %s [%s]", device_name, entry.unique_id)
+        unload_ok = await hass.config_entries.async_unload_platforms(entry, AUDIO_PLATFORMS)
+        if not unload_ok:
+            _logger.warning("failed to unload audio devices for device: %s [%s]", device_name, entry.unique_id)
+            return
+
+        loaded["audio"] = False
+
+    _async_remove_inactive_audio_device_entities(hass, entry, {audio_device_key(device[0]) for device in audio_devices})
+    entry_data[AUDIO_DEVICES_STORAGE_KEY] = audio_devices
+
+    if should_load:
+        _logger.debug("loading audio devices for device: %s [%s]", device_name, entry.unique_id)
+        await _async_forward_once(hass, entry, list(AUDIO_PLATFORMS), loaded, "audio")
 
 
 async def handle_apis_changed(
@@ -798,6 +865,19 @@ async def _async_apply_apis(
             device_name,
             custom_sensors,
             standard_sensors,
+        )
+        await _async_update_audio_platform(
+            hass,
+            entry,
+            device_name,
+            # Not known before the tray app's first word: nothing is removed on a guess. An
+            # announcement that did come is its word, also one with nothing in it. The values
+            # come with the tray app's sensor data, so with those sensors off there are no devices.
+            None
+            if not apis and not entry_data.get("tray_app_heard")
+            else normalize_audio_devices(apis.get("audio_devices"))
+            if apis.get("system_sensors", False)
+            else (),
         )
         await _async_update_button_platform(
             hass,
@@ -1082,6 +1162,7 @@ def _register_ws_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
         update_device_info(hass, entry, data)
         _async_store_device_data(hass, entry, data)
         hass.data[DOMAIN][entry.entry_id]["apis"] = apis
+        hass.data[DOMAIN][entry.entry_id]["tray_app_heard"] = True
         hass.async_create_background_task(
             handle_apis_changed(hass, entry, apis), "hass.agent-ws-device"
         )
@@ -1363,6 +1444,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             update_device_info(hass, entry, payload)
 
             hass.data[DOMAIN][entry.entry_id]["apis"] = apis
+            hass.data[DOMAIN][entry.entry_id]["tray_app_heard"] = True
             if cached != apis:
                 hass.async_create_background_task(handle_apis_changed(hass, entry, apis), "hass.agent-mqtt")
             else:
@@ -1571,6 +1653,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         if loaded.get("sensor", False):
             platforms_to_unload.extend(SENSOR_PLATFORMS)
+
+        if loaded.get("audio", False):
+            platforms_to_unload.extend(AUDIO_PLATFORMS)
 
         if loaded.get("button", False):
             platforms_to_unload.append(Platform.BUTTON)
