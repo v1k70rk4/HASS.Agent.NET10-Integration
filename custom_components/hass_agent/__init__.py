@@ -870,10 +870,11 @@ async def _async_apply_apis(
             hass,
             entry,
             device_name,
-            # Not known before the tray app's first word. The values come with the tray
-            # app's sensor data, so with those sensors off there are no devices.
+            # Not known before the tray app's first word: nothing is removed on a guess. An
+            # announcement that did come is its word, also one with nothing in it. The values
+            # come with the tray app's sensor data, so with those sensors off there are no devices.
             None
-            if not apis
+            if not apis and not entry_data.get("tray_app_heard")
             else normalize_audio_devices(apis.get("audio_devices"))
             if apis.get("system_sensors", False)
             else (),
@@ -1161,6 +1162,7 @@ def _register_ws_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
         update_device_info(hass, entry, data)
         _async_store_device_data(hass, entry, data)
         hass.data[DOMAIN][entry.entry_id]["apis"] = apis
+        hass.data[DOMAIN][entry.entry_id]["tray_app_heard"] = True
         hass.async_create_background_task(
             handle_apis_changed(hass, entry, apis), "hass.agent-ws-device"
         )
@@ -1442,6 +1444,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             update_device_info(hass, entry, payload)
 
             hass.data[DOMAIN][entry.entry_id]["apis"] = apis
+            hass.data[DOMAIN][entry.entry_id]["tray_app_heard"] = True
             if cached != apis:
                 hass.async_create_background_task(handle_apis_changed(hass, entry, apis), "hass.agent-mqtt")
             else:

@@ -374,3 +374,62 @@ async def test_at_a_start_the_services_word_before_the_tray_apps_removes_no_audi
     )
     await hass.async_block_till_done()
     assert hass.states.get(volume).state == "33"
+
+
+async def test_an_announcement_with_nothing_in_it_takes_the_audio_entities_away(
+    hass: HomeAssistant, mqtt_pc: MockConfigEntry, mqtt_mock: MqttMockHAClient
+) -> None:
+    async_fire_mqtt_message(
+        hass, f"hass.agent/devices/{SERIAL}", json.dumps({"serial_number": SERIAL, "device": DEVICE, "apis": _apis(CHOSEN)})
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(_audio_ids(hass, mqtt_pc)) == 4
+
+    # Not the silence of a start: the tray app has spoken, and what it says has no devices.
+    async_fire_mqtt_message(hass, f"hass.agent/devices/{SERIAL}", json.dumps({"serial_number": SERIAL, "device": DEVICE, "apis": {}}))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _audio_ids(hass, mqtt_pc) == set()
+
+
+async def test_over_the_ha_api_an_announcement_with_nothing_in_it_does_the_same(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry
+) -> None:
+    hass.bus.async_fire("hass_agent_device_update", {"serial_number": SERIAL, "device": DEVICE, "apis": _apis(CHOSEN)})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(_audio_ids(hass, ha_api_pc)) == 4
+
+    hass.bus.async_fire("hass_agent_device_update", {"serial_number": SERIAL, "device": DEVICE, "apis": {}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _audio_ids(hass, ha_api_pc) == set()
+
+
+async def test_a_reading_from_before_the_tray_app_went_away_is_not_shown_when_it_is_back(
+    hass: HomeAssistant, mqtt_pc: MockConfigEntry, mqtt_mock: MqttMockHAClient
+) -> None:
+    async_fire_mqtt_message(
+        hass, f"hass.agent/devices/{SERIAL}", json.dumps({"serial_number": SERIAL, "device": DEVICE, "apis": _apis(CHOSEN)})
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mute = _entity(hass, "switch", MICROPHONE_KEY)
+    volume = _entity(hass, "number", MICROPHONE_KEY)
+    levels = f"hass.agent/sensors/{SERIAL}/state"
+    async_fire_mqtt_message(hass, levels, json.dumps({"audio_device_levels": [{"id": MICROPHONE, "volume": 85, "muted": True}]}))
+    await hass.async_block_till_done()
+    assert hass.states.get(mute).state == "on"
+
+    # The tray app goes away. Somebody unmutes the microphone at the PC meanwhile.
+    async_fire_mqtt_message(hass, f"hass.agent/devices/{SERIAL}/availability", "offline")
+    await hass.async_block_till_done()
+    assert hass.states.get(mute).state == "unavailable"
+
+    # Back online, with no data yet: "muted" from before would be a guess, so there is no reading.
+    async_fire_mqtt_message(hass, f"hass.agent/devices/{SERIAL}/availability", "online")
+    await hass.async_block_till_done()
+    assert hass.states.get(mute).state == "unavailable"
+    assert hass.states.get(volume).state == "unavailable"
+
+    async_fire_mqtt_message(hass, levels, json.dumps({"audio_device_levels": [{"id": MICROPHONE, "volume": 60, "muted": False}]}))
+    await hass.async_block_till_done()
+    assert hass.states.get(mute).state == "off"
+    assert hass.states.get(volume).state == "60"
+

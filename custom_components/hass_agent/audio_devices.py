@@ -131,6 +131,19 @@ class HassAgentAudioDeviceEntity(HassAgentAvailableEntity):
         """Available while the tray app is up and the device is connected."""
         return bool(self._attr_available) and self._present
 
+    @callback
+    def _on_availability(self, online: bool) -> None:
+        """Forget the device's last reading while the tray app is away.
+
+        The mute or the volume can be changed at the PC meanwhile. With the tray app back,
+        the entity stays unavailable until its data has the device in it again, instead of
+        showing the reading from before as if it were the one of now.
+        """
+        self._refresh_available()
+        if not self._attr_available:
+            self._present = False
+        self.async_write_ha_state()
+
     def _take(self, level: dict[str, Any]) -> None:
         """Take the entity's value out of the device's level."""
         raise NotImplementedError
