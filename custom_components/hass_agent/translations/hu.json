@@ -172,15 +172,15 @@
         },
         "monitor": {
           "name": "Monitor",
-          "description": "A monitor, amelyen a saját ablak megnyílik: primary (elsődleges), pointer (amelyiken az egérmutató van), vagy egy monitor a nevével vagy a számával. Ha nincs megadva, a Windows kliens beállítása dönt. Kliens 10.14.2+."
+          "description": "A monitor, amelyen a saját ablak megnyílik: primary (elsődleges), pointer (amelyiken az egérmutató van), vagy egy monitor a nevével vagy a számával. Csak a saját ablakra hat, a Windows-értesítésre nem. Ha nincs megadva, a Windows kliens beállítása dönt. Kliens 10.14.2+."
         },
         "position": {
           "name": "Pozíció",
-          "description": "Hol álljon a saját ablak a monitorán. Ha nincs megadva, a Windows kliens beállítása dönt. Kliens 10.14.2+."
+          "description": "Hol álljon a saját ablak a monitorán. Csak a saját ablakra hat, a Windows-értesítésre nem. Ha nincs megadva, a Windows kliens beállítása dönt. Kliens 10.14.2+."
         },
         "size": {
           "name": "Méret",
-          "description": "Mekkora legyen a saját ablak, mindennel együtt, ami benne van. Ha nincs megadva, a Windows kliens beállítása dönt. Kliens 10.14.2+."
+          "description": "Mekkora legyen a saját ablak, mindennel együtt, ami benne van. Csak a saját ablakra hat, a Windows-értesítésre nem. Ha nincs megadva, a Windows kliens beállítása dönt. Kliens 10.14.2+."
         },
         "duration": {
           "name": "Időtartam",
