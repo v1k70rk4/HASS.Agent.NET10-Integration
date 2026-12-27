@@ -49,10 +49,9 @@ class HassAgentAudioDeviceMute(HassAgentAudioDeviceEntity, SwitchEntity):
             self._attr_is_on = muted
 
     async def _set(self, muted: bool) -> None:
+        # Not shown before the PC says it is done: a request that never arrived must not
+        # read as a muted microphone. The client answers with its sensor data at once.
         await self._send("set_device_mute", muted=muted)
-        # Shown at once; the client confirms (or corrects) it with its next sensor data.
-        self._attr_is_on = muted
-        self.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Mute the device."""

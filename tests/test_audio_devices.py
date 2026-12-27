@@ -13,6 +13,7 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_fire_mqtt_message,
 )
+from pytest_homeassistant.typing import MqttMockHAClient
 
 from custom_components.hass_agent import handle_apis_changed
 from custom_components.hass_agent.audio_devices import (
@@ -60,13 +61,13 @@ async def _pc(hass: HomeAssistant, **data) -> MockConfigEntry:
 
 
 @pytest.fixture
-async def ha_api_pc(hass: HomeAssistant, mqtt_mock) -> MockConfigEntry:
+async def ha_api_pc(hass: HomeAssistant, mqtt_mock: MqttMockHAClient) -> MockConfigEntry:
     """A PC on the HA API alone."""
     return await _pc(hass, **{CONF_HA_API: True})
 
 
 @pytest.fixture
-async def mqtt_pc(hass: HomeAssistant, mqtt_mock) -> MockConfigEntry:
+async def mqtt_pc(hass: HomeAssistant, mqtt_mock: MqttMockHAClient) -> MockConfigEntry:
     """A PC on MQTT, with its tray app online."""
     entry = await _pc(hass)
     async_fire_mqtt_message(hass, f"hass.agent/devices/{SERIAL}/availability", "online")
@@ -214,9 +215,16 @@ async def test_a_change_in_home_assistant_is_a_command_for_that_device(hass: Hom
         )
     ]
     assert all(type(command.data["payload"].get("value", 0)) is int for command in commands)
-    # Shown at once, before the PC answers.
+    # The volume is shown at once, before the PC answers.
     assert hass.states.get(volume).state == "55"
+
+    # The mute is not: it waits for the PC's own word, so a request that never arrived
+    # does not read as a muted microphone.
+    await hass.services.async_call("switch", "turn_on", {"entity_id": mute}, blocking=True)
+    await hass.async_block_till_done()
     assert hass.states.get(mute).state == "off"
+    await _sensors(hass, {"audio_device_levels": [{"id": SPEAKERS, "volume": 55, "muted": True}]})
+    assert hass.states.get(mute).state == "on"
 
 
 async def test_a_device_no_longer_chosen_loses_its_entities_and_the_others_keep_theirs(
@@ -247,8 +255,59 @@ async def test_without_the_tray_apps_sensors_there_are_no_audio_entities(hass: H
     assert _audio_ids(hass, ha_api_pc) == set()
 
 
+async def test_the_audio_entities_go_with_the_tray_apps_sensors_and_come_back_with_them(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry
+) -> None:
+    await handle_apis_changed(hass, ha_api_pc, _apis(CHOSEN))
+    await hass.async_block_till_done()
+    there = _audio_ids(hass, ha_api_pc)
+    assert len(there) == 4
+    volume = _entity(hass, "number", SPEAKERS_KEY)
+
+    # The sensors are switched off in the tray app: the values have nothing to come with.
+    await handle_apis_changed(hass, ha_api_pc, _apis(CHOSEN, system_sensors=False))
+    await hass.async_block_till_done()
+    assert _audio_ids(hass, ha_api_pc) == set()
+    assert hass.states.get(volume) is None
+
+    # And on again: the same entities, and they follow the PC.
+    await handle_apis_changed(hass, ha_api_pc, _apis(CHOSEN))
+    await hass.async_block_till_done()
+    assert _audio_ids(hass, ha_api_pc) == there
+    assert _entity(hass, "number", SPEAKERS_KEY) == volume
+    await _sensors(hass, {"audio_device_levels": [{"id": SPEAKERS, "volume": 40, "muted": False}]})
+    assert hass.states.get(volume).state == "40"
+
+
+async def test_a_change_of_the_chosen_devices_leaves_the_sensors_as_they_are(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry
+) -> None:
+    await handle_apis_changed(hass, ha_api_pc, _apis([CHOSEN[0]]))
+    await _sensors(hass, {"cpu_usage": 3, "audio_device_levels": [{"id": SPEAKERS, "volume": 40, "muted": False}]})
+    volume = _entity(hass, "number", SPEAKERS_KEY)
+    cpu = hass.states.get("sensor.my_pc_cpu_usage")
+    assert cpu is not None
+    changes = async_capture_events(hass, "state_changed")
+
+    # One more device, a new name for the first, then none at all.
+    await handle_apis_changed(hass, ha_api_pc, _apis(CHOSEN))
+    await hass.async_block_till_done()
+    assert len(_audio_ids(hass, ha_api_pc)) == 4
+    await handle_apis_changed(hass, ha_api_pc, _apis([{**CHOSEN[0], "name": "Speakers (renamed)"}]))
+    await hass.async_block_till_done()
+    assert _entity(hass, "number", SPEAKERS_KEY) == volume
+    assert hass.states.get(volume).attributes["friendly_name"] == "MY-PC Speakers (renamed) volume"
+    await handle_apis_changed(hass, ha_api_pc, _apis(None))
+    await hass.async_block_till_done()
+    assert _audio_ids(hass, ha_api_pc) == set()
+
+    # The sensors were not set up again for any of it: an automation on them saw nothing.
+    assert [change.data["entity_id"] for change in changes if change.data["entity_id"].startswith("sensor.")] == []
+    assert hass.states.get("sensor.my_pc_cpu_usage") is cpu
+
+
 async def test_over_mqtt_the_values_come_on_the_sensor_topic_and_the_commands_go_to_the_button_topic(
-    hass: HomeAssistant, mqtt_pc: MockConfigEntry, mqtt_mock
+    hass: HomeAssistant, mqtt_pc: MockConfigEntry, mqtt_mock: MqttMockHAClient
 ) -> None:
     # As the tray app tells of itself over MQTT: the device and what it offers.
     async_fire_mqtt_message(
@@ -275,3 +334,43 @@ async def test_over_mqtt_the_values_come_on_the_sensor_topic_and_the_commands_go
     assert topic == f"hass.agent/buttons/{SERIAL}/cmd"
     assert json.loads(payload) == {"command": "set_device_volume", "text": SPEAKERS, "value": 20}
     assert (qos, retain) == (0, False)
+
+
+async def test_at_a_start_the_services_word_before_the_tray_apps_removes_no_audio_entity(
+    hass: HomeAssistant, mqtt_pc: MockConfigEntry, mqtt_mock: MqttMockHAClient
+) -> None:
+    tray_app = json.dumps({"serial_number": SERIAL, "device": DEVICE, "apis": _apis(CHOSEN)})
+    async_fire_mqtt_message(hass, f"hass.agent/devices/{SERIAL}", tray_app)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    there = _audio_ids(hass, mqtt_pc)
+    assert len(there) == 4
+    volume = _entity(hass, "number", SPEAKERS_KEY)
+
+    # Home Assistant starts again and knows nothing of the tray app yet. The service is the
+    # first to speak: what it says is no word about the audio devices.
+    assert await hass.config_entries.async_reload(mqtt_pc.entry_id)
+    await hass.async_block_till_done()
+    # The entities went down with the entry: what is left is the registry's placeholder.
+    assert hass.states.get(volume).state == "unavailable"
+    assert hass.states.get(volume).attributes.get("restored") is True
+    async_fire_mqtt_message(
+        hass,
+        f"hass.agent/system/{SERIAL}/state",
+        json.dumps({"online": True, "system_sensors": True, "standard_sensors": [{"key": "cpu_usage", "name": "CPU usage"}]}),
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get("sensor.my_pc_cpu_usage") is not None
+    assert _audio_ids(hass, mqtt_pc) == there
+
+    # Then the tray app: the same entities, alive again.
+    async_fire_mqtt_message(hass, f"hass.agent/devices/{SERIAL}", tray_app)
+    async_fire_mqtt_message(hass, f"hass.agent/devices/{SERIAL}/availability", "online")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _entity(hass, "number", SPEAKERS_KEY) == volume
+    async_fire_mqtt_message(
+        hass,
+        f"hass.agent/sensors/{SERIAL}/state",
+        json.dumps({"audio_device_levels": [{"id": SPEAKERS, "volume": 33, "muted": False}]}),
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(volume).state == "33"

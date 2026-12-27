@@ -81,9 +81,12 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.SWITCH,
 ]
-# Loaded and unloaded together: the light and the selects exist for sensor keys, and the
-# volume and mute of the chosen audio devices come with the tray app's sensor data.
-SENSOR_PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.LIGHT, Platform.SELECT, Platform.NUMBER, Platform.SWITCH]
+# Loaded and unloaded together: the light and the selects exist for sensor keys.
+SENSOR_PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.LIGHT, Platform.SELECT]
+
+# The volume and mute of the chosen audio devices: a group of their own, so a change of
+# that list leaves the sensors, the light and the selects as they are.
+AUDIO_PLATFORMS: list[Platform] = [Platform.NUMBER, Platform.SWITCH]
 SERVICE_SEND_NOTIFICATION = "send_notification"
 SERVICE_EXECUTE_COMMAND = "execute_command"
 SERVICE_SET_APP_VOLUME = "set_app_volume"
@@ -647,7 +650,6 @@ async def _async_update_sensor_platform(
     device_name: str,
     custom_sensors: tuple[tuple[str, str, str, str, str | None, str | None, str | None, str | None], ...],
     standard_sensors: tuple[tuple[str, str], ...],
-    audio_devices: tuple[tuple[str, str, str], ...] = (),
 ) -> None:
     """Load, unload, or reload sensor entities when custom sensors change."""
     entry_data = hass.data[DOMAIN][entry.entry_id]
@@ -655,21 +657,12 @@ async def _async_update_sensor_platform(
     is_loaded = loaded.get("sensor", False)
     previous_custom_signature = tuple(entry_data.get(CUSTOM_SENSORS_STORAGE_KEY, ()))
     previous_standard_signature = tuple(entry_data.get(STANDARD_SENSORS_STORAGE_KEY, ()))
-    previous_audio_signature = tuple(entry_data.get(AUDIO_DEVICES_STORAGE_KEY, ()))
     active_sensor_ids = {sensor[0] for sensor in custom_sensors}
     active_standard_keys = {sensor[0] for sensor in standard_sensors}
-    active_audio_keys = {audio_device_key(device[0]) for device in audio_devices}
 
-    if (
-        should_load
-        and is_loaded
-        and previous_custom_signature == custom_sensors
-        and previous_standard_signature == standard_sensors
-        and previous_audio_signature == audio_devices
-    ):
+    if should_load and is_loaded and previous_custom_signature == custom_sensors and previous_standard_signature == standard_sensors:
         _async_remove_inactive_custom_sensor_entities(hass, entry, active_sensor_ids)
         _async_remove_inactive_standard_sensor_entities(hass, entry, active_standard_keys)
-        _async_remove_inactive_audio_device_entities(hass, entry, active_audio_keys)
         async_dispatcher_send(hass, SIGNAL_SENSORS_UPDATED.format(entry.entry_id))
         return
 
@@ -690,14 +683,52 @@ async def _async_update_sensor_platform(
 
     _async_remove_inactive_custom_sensor_entities(hass, entry, active_sensor_ids)
     _async_remove_inactive_standard_sensor_entities(hass, entry, active_standard_keys)
-    _async_remove_inactive_audio_device_entities(hass, entry, active_audio_keys)
     entry_data[CUSTOM_SENSORS_STORAGE_KEY] = custom_sensors
     entry_data[STANDARD_SENSORS_STORAGE_KEY] = standard_sensors
-    entry_data[AUDIO_DEVICES_STORAGE_KEY] = audio_devices
 
     if should_load:
         _logger.debug("loading sensor for device: %s [%s]", device_name, entry.unique_id)
         await _async_forward_once(hass, entry, list(SENSOR_PLATFORMS), loaded, "sensor")
+
+
+async def _async_update_audio_platform(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    device_name: str,
+    audio_devices: tuple[tuple[str, str, str], ...] | None,
+) -> None:
+    """Load, unload, or reload the volume and mute entities when the chosen devices change.
+
+    None says the tray app has not told yet what it has: at a Home Assistant start the
+    service's status can come before the tray app's capabilities. Nothing is touched then,
+    so the entities in the registry are not removed on a guess and come back as they were.
+    """
+    if audio_devices is None:
+        return
+
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    loaded = entry_data["loaded"]
+    is_loaded = loaded.get("audio", False)
+    should_load = bool(audio_devices)
+
+    if should_load and is_loaded and tuple(entry_data.get(AUDIO_DEVICES_STORAGE_KEY, ())) == audio_devices:
+        return
+
+    if is_loaded:
+        _logger.debug("unloading audio devices for device: %s [%s]", device_name, entry.unique_id)
+        unload_ok = await hass.config_entries.async_unload_platforms(entry, AUDIO_PLATFORMS)
+        if not unload_ok:
+            _logger.warning("failed to unload audio devices for device: %s [%s]", device_name, entry.unique_id)
+            return
+
+        loaded["audio"] = False
+
+    _async_remove_inactive_audio_device_entities(hass, entry, {audio_device_key(device[0]) for device in audio_devices})
+    entry_data[AUDIO_DEVICES_STORAGE_KEY] = audio_devices
+
+    if should_load:
+        _logger.debug("loading audio devices for device: %s [%s]", device_name, entry.unique_id)
+        await _async_forward_once(hass, entry, list(AUDIO_PLATFORMS), loaded, "audio")
 
 
 async def handle_apis_changed(
@@ -834,8 +865,18 @@ async def _async_apply_apis(
             device_name,
             custom_sensors,
             standard_sensors,
-            # They come with the tray app's sensor data, so there are none without that.
-            normalize_audio_devices(apis.get("audio_devices")) if apis.get("system_sensors", False) else (),
+        )
+        await _async_update_audio_platform(
+            hass,
+            entry,
+            device_name,
+            # Not known before the tray app's first word. The values come with the tray
+            # app's sensor data, so with those sensors off there are no devices.
+            None
+            if not apis
+            else normalize_audio_devices(apis.get("audio_devices"))
+            if apis.get("system_sensors", False)
+            else (),
         )
         await _async_update_button_platform(
             hass,
@@ -1609,6 +1650,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         if loaded.get("sensor", False):
             platforms_to_unload.extend(SENSOR_PLATFORMS)
+
+        if loaded.get("audio", False):
+            platforms_to_unload.extend(AUDIO_PLATFORMS)
 
         if loaded.get("button", False):
             platforms_to_unload.append(Platform.BUTTON)

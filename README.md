@@ -183,8 +183,8 @@ When connected via MQTT or HA API, the integration creates the following entitie
 | `button` | System commands | Lock, sleep, shutdown, restart, volume, etc. |
 | `select` | Audio output / input | Chooses the default playback and recording device (client 10.9.0+, the matching *Audio output device* / *Audio input device* sensor enabled) |
 | `light` | Display | Screen brightness where the display can be dimmed; off switches the monitor off, on wakes it (client 10.9.0+, *Display brightness* sensor enabled) |
-| `number` | Audio device volume | The volume, in percent, of each output and microphone ticked in the Windows client under *Volume and mute in Home Assistant* (client 10.14.2+) |
-| `switch` | Audio device mute | Mutes such a device. Both are unavailable while the device is not connected (client 10.14.2+) |
+| `number` | Audio device volume | The volume, in percent, of each output and microphone ticked in the Windows client under *Volume and mute in Home Assistant* (client 10.14.2+, the tray app's *System sensors* switched on) |
+| `switch` | Audio device mute | Mutes such a device. Both are unavailable while the device is not connected (client 10.14.2+, the tray app's *System sensors* switched on) |
 | `image` | Screenshot | The last screenshot of the PC, taken when its *Take a screenshot* button is pressed and never on its own (client 10.13.1+, the command ticked on the PC; it is off by default) |
 | `update` | App update | Shows available HASS.Agent .NET10 updates and installs them on request; a PC set to *Updates only at this PC* (client 10.13.1+, set in the Windows app) shows the new version without the Install button |
 
