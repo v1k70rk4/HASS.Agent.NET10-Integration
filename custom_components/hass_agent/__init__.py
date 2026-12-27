@@ -114,7 +114,8 @@ WS_AVAILABILITY_TIMEOUT = 90
 # A PC speaks with two voices, the tray app and the service, and after a start of Home
 # Assistant one of them is heard first. For this long the sensors and buttons that the
 # other one may still name are left in place; then the one that spoke counts alone.
-OTHER_SIDE_GRACE = 120
+# The client tries again every 10 seconds: three tries and a little.
+OTHER_SIDE_GRACE = 33
 BUTTON_COMMANDS_STORAGE_KEY = "button_commands"
 CUSTOM_COMMANDS_STORAGE_KEY = "custom_button_commands"
 CUSTOM_SENSORS_STORAGE_KEY = "custom_sensors"
