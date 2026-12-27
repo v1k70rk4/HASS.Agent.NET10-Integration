@@ -8,6 +8,7 @@ changed about. An automation on one of them saw a change that never happened.
 from __future__ import annotations
 
 import logging
+from unittest.mock import patch
 
 import pytest
 from homeassistant.const import EVENT_STATE_CHANGED
@@ -17,7 +18,9 @@ from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 from pytest_homeassistant.typing import MqttMockHAClient
 
+from custom_components.hass_agent import handle_apis_changed
 from custom_components.hass_agent.const import CONF_HA_API, DOMAIN
+from custom_components.hass_agent.live_entities import LiveEntities
 
 SERIAL = "0123456789abcdef0123456789abcdef"
 DEVICE = {"name": "MY-PC", "manufacturer": "v1k70rk4", "model": "HASS.Agent .NET10", "sw_version": "10.15.0"}
@@ -223,6 +226,39 @@ async def test_a_sensor_that_stayed_follows_who_feeds_it_now(hass: HomeAssistant
     # The tray app takes it on, together with another one.
     await _tray_app(hass, _standard("memory_usage", "cpu_usage", "battery_level"))
     assert hass.states.get(CPU).state != "unavailable"
+
+
+async def test_a_list_that_failed_on_the_way_is_applied_when_it_comes_again(hass: HomeAssistant, pc: MockConfigEntry) -> None:
+    await _tray_app(hass, _standard("cpu_usage"))
+    wanted = {"system_sensors": True, "standard_sensors": _standard("cpu_usage", "memory_usage", "audio_output_device")}
+    apply = LiveEntities.async_apply
+    calls = 0
+
+    async def _fails_at_the_second_platform(self) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("the platform could not take it")
+        await apply(self)
+
+    with patch.object(LiveEntities, "async_apply", _fails_at_the_second_platform):
+        with pytest.raises(RuntimeError):
+            await handle_apis_changed(hass, pc, wanted)
+        await hass.async_block_till_done()
+        assert hass.states.get(MEMORY) is not None
+        assert hass.states.get(OUTPUT) is None
+
+        # The same lists again: not taken for done, the rest follows.
+        await handle_apis_changed(hass, pc, wanted)
+        await hass.async_block_till_done()
+        assert hass.states.get(OUTPUT) is not None
+        assert hass.states.get(MEMORY) is not None
+        assert calls == 5
+
+        # Applied now: a third time there is nothing to do.
+        await handle_apis_changed(hass, pc, wanted)
+        await hass.async_block_till_done()
+        assert calls == 5
 
 
 async def test_sensors_switched_off_and_on_again_are_changed_in_place_as_before(hass: HomeAssistant, pc: MockConfigEntry) -> None:

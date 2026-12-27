@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.core import Event, HomeAssistant, callback
@@ -291,6 +291,91 @@ async def test_the_wait_for_the_other_side_ends_with_the_entry(hass: HomeAssista
         await hass.async_block_till_done()
 
     assert cancelled.count(OTHER_SIDE_GRACE) == 1
+
+
+async def test_a_failed_unload_leaves_the_wait_running(hass: HomeAssistant, pc: MockConfigEntry) -> None:
+    cancelled: list[float] = []
+
+    def _call_later(_hass, delay, _action):
+        return lambda: cancelled.append(delay)
+
+    with patch("custom_components.hass_agent.async_call_later", side_effect=_call_later):
+        await _tray_app(hass)
+        # The entry stays as it is, so the time the service has goes on.
+        with patch.object(hass.config_entries, "async_unload_platforms", AsyncMock(return_value=False)):
+            assert not await hass.config_entries.async_unload(pc.entry_id)
+        await hass.async_block_till_done()
+
+    assert OTHER_SIDE_GRACE not in cancelled
+
+
+async def test_a_wait_of_before_a_reload_does_nothing_to_the_entry_set_up_after_it(
+    hass: HomeAssistant, pc: MockConfigEntry
+) -> None:
+    await _tray_app(hass)
+    await _service(hass)
+    await _start_again(hass, pc)
+
+    waits = []
+
+    def _call_later(_hass, delay, action):
+        if delay == OTHER_SIDE_GRACE:
+            waits.append(action)
+        return lambda: None
+
+    with patch("custom_components.hass_agent.async_call_later", side_effect=_call_later):
+        # The service alone: the wait starts, with nothing known of the tray app.
+        await _service(hass)
+        assert len(waits) == 1
+        # A cancellation that came too late for it, as when a word arrives mid-unload.
+        await _start_again(hass, pc)
+        await _service(hass)
+        await _tray_app(hass)
+
+    removed = _removed(hass)
+    waits[0](dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert removed == []
+    for entity_id in (*TRAY_APPS, *SERVICES):
+        assert not _is_placeholder(hass, entity_id), entity_id
+
+
+async def test_a_service_that_only_says_it_is_stopped_starts_no_wait(
+    hass: HomeAssistant, pc: MockConfigEntry, mqtt_mock: MqttMockHAClient
+) -> None:
+    await _tray_app(hass)
+    await _service(hass)
+    await _start_again(hass, pc)
+    removed = _removed(hass)
+
+    # The PC is off. All the broker has kept is the service's last word: not running.
+    async_fire_mqtt_message(hass, f"hass.agent/system/{SERIAL}/state", json.dumps({"online": False}))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=OTHER_SIDE_GRACE + 1))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Nobody said what the PC has: everything waits for it, unavailable.
+    assert removed == []
+    for entity_id in (*TRAY_APPS, *SERVICES):
+        assert _is_placeholder(hass, entity_id), entity_id
+
+
+async def test_over_the_ha_api_a_stopped_service_starts_no_wait_either(hass: HomeAssistant, pc: MockConfigEntry) -> None:
+    await _tray_app(hass)
+    await _service(hass)
+    await _start_again(hass, pc)
+    removed = _removed(hass)
+
+    await _service(hass, {"online": False})
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=OTHER_SIDE_GRACE + 1))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert removed == []
+
+    # Running again, it does stand alone.
+    await _service(hass)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2 * OTHER_SIDE_GRACE + 2))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert sorted(removed) == sorted([LOCK, SCREENSHOT, IDLE])
 
 
 async def test_the_other_side_arriving_ends_the_wait(hass: HomeAssistant, pc: MockConfigEntry) -> None:

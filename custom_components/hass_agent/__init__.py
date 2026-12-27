@@ -239,11 +239,13 @@ def _both_sides_known(entry: ConfigEntry, entry_data: dict[str, Any]) -> bool:
 
 
 @callback
-def _async_side_heard(hass: HomeAssistant, entry: ConfigEntry, side: str) -> bool:
+def _async_side_heard(hass: HomeAssistant, entry: ConfigEntry, side: str, stands_alone: bool = True) -> bool:
     """Note that the tray app ("tray_app") or the service ("service") spoke in this run.
 
     Returns whether this made both sides known. The first one to speak starts the time
     the other one has; a PC with only one of the two is tidied up when that is over.
+    A side that only says it is not running does not stand alone: the PC may be off, and
+    nothing is removed on that word. It still counts as the second voice.
     """
     entry_data = hass.data[DOMAIN][entry.entry_id]
     was_known = _both_sides_known(entry, entry_data)
@@ -252,11 +254,14 @@ def _async_side_heard(hass: HomeAssistant, entry: ConfigEntry, side: str) -> boo
         _drop_other_side_grace(entry_data)
         return not was_known
 
-    if entry_data.get("other_side_grace") is None:
+    if stands_alone and entry_data.get("other_side_grace") is None:
 
         @callback
         def _over(_now: Any) -> None:
             entry_data["other_side_grace"] = None
+            # The entry was unloaded, or set up again, since: this wait is not its own.
+            if hass.data.get(DOMAIN, {}).get(entry.entry_id) is not entry_data:
+                return
             entry_data["other_side_grace_over"] = True
             hass.async_create_background_task(
                 handle_apis_changed(hass, entry, entry_data.get("apis", {})),
@@ -736,11 +741,19 @@ async def _async_update_sensor_platform(
     may_remove = _both_sides_known(entry, entry_data)
 
     if should_load and is_loaded:
-        if previous_custom_signature != custom_sensors or previous_standard_signature != standard_sensors:
+        if (
+            previous_custom_signature != custom_sensors
+            or previous_standard_signature != standard_sensors
+            or entry_data.get("sensor_lists_pending")
+        ):
             entry_data[CUSTOM_SENSORS_STORAGE_KEY] = custom_sensors
             entry_data[STANDARD_SENSORS_STORAGE_KEY] = standard_sensors
+            # Received is not applied: if a platform fails on the way, the same lists
+            # coming again are not taken for done.
+            entry_data["sensor_lists_pending"] = True
             for live in list(entry_data.get(LIVE_ENTITIES_KEY, {}).values()):
                 await live.async_apply()
+            entry_data["sensor_lists_pending"] = False
             # Who feeds a sensor that stayed may have changed with the lists.
             async_dispatcher_send(hass, availability_signal(entry.entry_id), entry_data.get("available", True))
         if may_remove:
@@ -1272,7 +1285,7 @@ def _register_ws_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
 
         entry_data = hass.data[DOMAIN][entry.entry_id]
         entry_data["service"] = status
-        _async_side_heard(hass, entry, "service")
+        _async_side_heard(hass, entry, "service", status.get("online") is True)
         hass.data[DOMAIN].setdefault(SERVICE_STATUS_STORAGE_KEY, {})[entry.title] = status
         # The service going up or down changes whether the device is reachable at all.
         _refresh_availability(hass, entry)
@@ -1565,7 +1578,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entry_data["service"] = payload
             # With both sides heard, what nobody names can go: looked at also when the
             # service's own word changed nothing.
-            now_both_known = _async_side_heard(hass, entry, "service")
+            now_both_known = _async_side_heard(hass, entry, "service", payload.get("online") is True)
             hass.data[DOMAIN].setdefault(SERVICE_STATUS_STORAGE_KEY, {})[device_name] = payload
             # The service going up or down changes whether the device is reachable at all.
             _refresh_availability(hass, entry)
@@ -1729,7 +1742,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # And an update state that still waits for its retry.
     _drop_update_state_retry(hass, entry)
-    _drop_other_side_grace(entry_data)
 
     loaded = entry_data.get("loaded", None)
 
@@ -1784,6 +1796,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         for unsub in entry_data.get("ws_unsubs", []):
             unsub()
 
+    # Last, with the platforms down and nobody listening any more: a word that came
+    # while the platforms were unloading cannot start the wait again after this.
+    _drop_other_side_grace(entry_data)
     hass.data[DOMAIN].pop(entry.entry_id, None)
 
     return True
