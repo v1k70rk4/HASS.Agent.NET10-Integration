@@ -250,8 +250,10 @@ async def test_a_list_that_failed_on_the_way_is_applied_when_it_comes_again(hass
         with pytest.raises(RuntimeError):
             await handle_apis_changed(hass, pc, wanted)
         await hass.async_block_till_done()
-        assert hass.states.get(MEMORY) is not None
-        assert hass.states.get(OUTPUT) is None
+        # The platforms are set up side by side, so which one is the second is not fixed:
+        # the new sensor, the new select or both are missing.
+        assert hass.states.get(MEMORY) is None or hass.states.get(OUTPUT) is None
+        assert calls == 2
 
         # The same lists again: not taken for done, the rest follows.
         await handle_apis_changed(hass, pc, wanted)
