@@ -170,6 +170,18 @@
           "name": "Stílus",
           "description": "Hogyan jelenjen meg ez az értesítés. Ha nincs megadva, a Windows kliens beállítása dönt. Kliens 10.9.0+."
         },
+        "monitor": {
+          "name": "Monitor",
+          "description": "A monitor, amelyen a saját ablak megnyílik: primary (elsődleges), pointer (amelyiken az egérmutató van), vagy egy monitor a nevével vagy a számával. Csak a saját ablakra hat, a Windows-értesítésre nem. Ha nincs megadva, a Windows kliens beállítása dönt. Kliens 10.14.2+."
+        },
+        "position": {
+          "name": "Pozíció",
+          "description": "Hol álljon a saját ablak a monitorán. Csak a saját ablakra hat, a Windows-értesítésre nem. Ha nincs megadva, a Windows kliens beállítása dönt. Kliens 10.14.2+."
+        },
+        "size": {
+          "name": "Méret",
+          "description": "Mekkora legyen a saját ablak, mindennel együtt, ami benne van. Csak a saját ablakra hat, a Windows-értesítésre nem. Ha nincs megadva, a Windows kliens beállítása dönt. Kliens 10.14.2+."
+        },
         "duration": {
           "name": "Időtartam",
           "description": "Ennyi másodpercig látszik, 1 és 60 között. A Windows-értesítés egy rövid és egy hosszú időtartamot ismer; 10 fölött a hosszút használja."
@@ -247,6 +259,22 @@
       "options": {
         "toast": "Windows-értesítés",
         "window": "Saját ablak (mindig látszik)"
+      }
+    },
+    "notification_position": {
+      "options": {
+        "bottom_right": "Jobb lent",
+        "bottom_left": "Bal lent",
+        "top_right": "Jobb fent",
+        "top_left": "Bal fent",
+        "center": "Középen"
+      }
+    },
+    "notification_size": {
+      "options": {
+        "normal": "Normál",
+        "large": "Nagy",
+        "extra_large": "Extra nagy"
       }
     },
     "system_command": {
