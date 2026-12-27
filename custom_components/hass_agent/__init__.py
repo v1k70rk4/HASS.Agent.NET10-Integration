@@ -1591,6 +1591,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             custom_commands = _normalize_custom_commands(payload.get("custom_commands"))
             if (
                 now_both_known
+                # A sensor list that failed on the way: this word, the same as the last one, tries it again.
+                or entry_data.get("sensor_lists_pending")
                 or previous_online != online
                 or previous_commands != commands
                 or previous_system_sensors != system_sensors

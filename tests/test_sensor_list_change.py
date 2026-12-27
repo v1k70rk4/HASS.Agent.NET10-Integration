@@ -7,6 +7,7 @@ changed about. An automation on one of them saw a change that never happened.
 
 from __future__ import annotations
 
+import json
 import logging
 from unittest.mock import patch
 
@@ -15,7 +16,11 @@ from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant.common import MockConfigEntry, async_capture_events
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_fire_mqtt_message,
+)
 from pytest_homeassistant.typing import MqttMockHAClient
 
 from custom_components.hass_agent import handle_apis_changed
@@ -259,6 +264,56 @@ async def test_a_list_that_failed_on_the_way_is_applied_when_it_comes_again(hass
         await handle_apis_changed(hass, pc, wanted)
         await hass.async_block_till_done()
         assert calls == 5
+
+
+async def test_over_mqtt_the_services_same_word_again_tries_a_failed_list_again(
+    hass: HomeAssistant, mqtt_mock: MqttMockHAClient
+) -> None:
+    assert await async_setup_component(hass, "http", {})
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=SERIAL, title="MY-PC", data={"device": DEVICE, "apis": {}})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    def tray_app(*keys: str) -> dict:
+        return {"system_sensors": True, "standard_sensors": _standard(*keys)}
+
+    service = json.dumps({"online": True, "system_sensors": True, "standard_sensors": _standard("battery_level")})
+    topic = f"hass.agent/system/{SERIAL}/state"
+    async_fire_mqtt_message(
+        hass, f"hass.agent/devices/{SERIAL}", json.dumps({"serial_number": SERIAL, "device": DEVICE, "apis": tray_app("cpu_usage")})
+    )
+    async_fire_mqtt_message(hass, topic, service)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(CPU) is not None
+    assert hass.states.get("sensor.my_pc_battery_level") is not None
+
+    async def _fails(self) -> None:
+        raise RuntimeError("the platform could not take it")
+
+    # The tray app's new list arrives and fails on the way.
+    wanted = tray_app("cpu_usage", "memory_usage")
+    hass.data[DOMAIN][entry.entry_id]["apis"] = wanted
+    with patch.object(LiveEntities, "async_apply", _fails), pytest.raises(RuntimeError):
+        await handle_apis_changed(hass, entry, wanted)
+    assert hass.states.get(MEMORY) is None
+
+    # The service says what it said before. Nothing in it is new, so by itself it would
+    # not be looked at: with a list still waiting, it is.
+    async_fire_mqtt_message(hass, topic, service)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(MEMORY) is not None
+
+    # Applied: the same word once more starts nothing.
+    applies = []
+
+    async def _counts(self) -> None:
+        applies.append(self)
+
+    with patch.object(LiveEntities, "async_apply", _counts):
+        async_fire_mqtt_message(hass, topic, service)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert applies == []
 
 
 async def test_sensors_switched_off_and_on_again_are_changed_in_place_as_before(hass: HomeAssistant, pc: MockConfigEntry) -> None:
