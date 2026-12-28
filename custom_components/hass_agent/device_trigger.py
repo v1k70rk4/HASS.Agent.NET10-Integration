@@ -87,9 +87,10 @@ async def async_get_triggers(
 def _config_entry_ids(device: dr.DeviceEntry) -> set[str]:
     """The config entry a device belongs to, as a set.
 
-    `DeviceEntry.config_entries` is deprecated (it stops working in Home Assistant 2027.10):
-    a device belongs to one config entry now, and that is `config_entry_id`. Older versions
-    do not have that field yet and still get the old one.
+    `DeviceEntry.config_entries` is deprecated (logged since Home Assistant 2026.10, it stops
+    working in 2027.10): a device belongs to one config entry now, and that is
+    `config_entry_id`. That field arrived in 2026.8; the versions before it (2026.6 and
+    2026.7) still get the old one.
     """
     entry_id = getattr(device, "config_entry_id", None)
     if entry_id is not None:
