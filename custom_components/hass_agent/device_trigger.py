@@ -84,13 +84,27 @@ async def async_get_triggers(
     return triggers
 
 
+def _config_entry_ids(device: dr.DeviceEntry) -> set[str]:
+    """The config entry a device belongs to, as a set.
+
+    `DeviceEntry.config_entries` is deprecated (it stops working in Home Assistant 2027.10):
+    a device belongs to one config entry now, and that is `config_entry_id`. Older versions
+    do not have that field yet and still get the old one.
+    """
+    entry_id = getattr(device, "config_entry_id", None)
+    if entry_id is not None:
+        return {entry_id}
+
+    return set(device.config_entries)
+
+
 def _power_control_on(hass: HomeAssistant, device_id: str) -> bool:
     """Whether the media player power option is on for this device's entry."""
     device = dr.async_get(hass).async_get(device_id)
     if device is None:
         return False
 
-    for entry_id in device.config_entries:
+    for entry_id in _config_entry_ids(device):
         entry = hass.config_entries.async_get_entry(entry_id)
         if entry is not None and entry.domain == DOMAIN and entry.options.get(CONF_MEDIA_PLAYER_POWER, False):
             return True
