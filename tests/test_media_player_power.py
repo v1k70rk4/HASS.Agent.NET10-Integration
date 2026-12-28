@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from homeassistant.components.device_automation import DeviceAutomationType
@@ -38,6 +39,7 @@ from custom_components.hass_agent.const import (
     EVENT_TURN_OFF_REQUESTED,
     EVENT_TURN_ON_REQUESTED,
 )
+from custom_components.hass_agent.device_trigger import _config_entry_ids
 
 SERIAL = "0123456789abcdef0123456789abcdef"
 ENTITY_ID = "media_player.my_pc"
@@ -231,7 +233,25 @@ async def test_turn_off_says_when_the_pc_does_not_offer_the_command(hass: HomeAs
         await hass.services.async_call("media_player", "turn_off", {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True)
 
 
-async def test_the_turn_on_trigger_comes_with_the_option(hass: HomeAssistant, pc: MockConfigEntry) -> None:
+def test_a_device_of_an_older_home_assistant_is_asked_the_old_way() -> None:
+    # Before a device had one config entry, it had a set of them and no `config_entry_id`.
+    older = SimpleNamespace(config_entries={"entry-1"})
+    assert _config_entry_ids(older) == {"entry-1"}
+
+    # Now it has the one. The old field is not touched: reading it is what gets logged.
+    class Current:
+        config_entry_id = "entry-2"
+
+        @property
+        def config_entries(self) -> set[str]:
+            raise AssertionError("the deprecated field was read")
+
+    assert _config_entry_ids(Current()) == {"entry-2"}
+
+
+async def test_the_turn_on_trigger_comes_with_the_option(
+    hass: HomeAssistant, pc: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
     device_id = er.async_get(hass).async_get(ENTITY_ID).device_id
     device = dr.async_get(hass).async_get(device_id)
     assert device is not None
@@ -245,6 +265,8 @@ async def test_the_turn_on_trigger_comes_with_the_option(hass: HomeAssistant, pc
     await _set_options(hass, pc, **{CONF_MEDIA_PLAYER_POWER: True})
     triggers = types(await async_get_device_automations(hass, DeviceAutomationType.TRIGGER, device.id))
     assert {"turn_on", "turn_off"} <= triggers
+    # Asking for the triggers uses nothing Home Assistant is about to take away.
+    assert "deprecated" not in caplog.text
 
     assert await async_setup_component(hass, "automation", {
         "automation": {
