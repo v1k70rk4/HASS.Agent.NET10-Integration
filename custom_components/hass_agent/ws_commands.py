@@ -29,6 +29,13 @@ confirmation of its own. Administrators are let through, as `fire_event` lets th
 
 The answer to `hass_agent/subscribe` names the last two, so a client knows which of them
 this integration has.
+
+A connection that closes says something too. The HA API has no broker with a Last Will: a
+tray app that crashed was noticed only when its heartbeats stopped, and a service that
+crashed was not noticed at all. What a connection sends through `hass_agent/fire` tells
+whether it is the tray app's or the service's. When the last connection of a side closes
+and the side is not back on a new one within `CONNECTION_LOST_GRACE`, the integration
+is told that it is away (`SIGNAL_SIDE_CONNECTION_LOST`).
 """
 
 from __future__ import annotations
@@ -45,8 +52,10 @@ from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.auth.models import TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntry
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later
 
 from .config_flow import valid_serial
 from .const import (
@@ -56,9 +65,12 @@ from .const import (
     DOMAIN,
     MAX_SCREENSHOT_BYTES,
     MAX_THUMBNAIL_BYTES,
+    SIDE_SERVICE,
+    SIDE_TRAY_APP,
     SIGNAL_MEDIA_THUMBNAIL,
     SIGNAL_PENDING_DEVICE,
     SIGNAL_SCREENSHOT,
+    SIGNAL_SIDE_CONNECTION_LOST,
 )
 
 _logger = logging.getLogger(__name__)
@@ -90,6 +102,22 @@ PICTURE_COMMANDS = ("hass_agent/media_thumbnail", "hass_agent/screenshot")
 
 COMMAND_EVENT = "hass_agent_command"
 
+# What tells whose connection it is: only the tray app sends the first two, only the
+# service the third. The other events come from both.
+SIDE_OF_EVENT = {
+    "hass_agent_availability": SIDE_TRAY_APP,
+    "hass_agent_device_update": SIDE_TRAY_APP,
+    "hass_agent_service_update": SIDE_SERVICE,
+}
+
+# How long a side has to come back on a new connection, in seconds, once its last one
+# closed. The client makes a lost connection again after ten seconds: without this wait
+# its entities would show as unavailable at every reconnect.
+CONNECTION_LOST_GRACE = 20
+
+# In hass.data of the integration: the connections of each side, and the waits.
+SIDE_CONNECTIONS_KEY = "_side_connections"
+
 # As long as the profile page of Home Assistant offers for a long-lived token.
 PROVISIONED_TOKEN_LIFETIME = timedelta(days=3650)
 
@@ -106,9 +134,75 @@ REQUESTED_FOR = "hass_agent_requested_for"
 REQUESTS_STARTING_KEY = "_approval_requests_starting"
 
 
+class _SideConnections:
+    """The HA API connections each side of each PC speaks on, and the waits for a side without one."""
+
+    def __init__(self) -> None:
+        self.live: dict[tuple[str, str], set[websocket_api.ActiveConnection]] = {}
+        self.waits: dict[tuple[str, str], CALLBACK_TYPE] = {}
+
+
+@callback
+def _side_connections(hass: HomeAssistant) -> _SideConnections:
+    return hass.data.setdefault(DOMAIN, {}).setdefault(SIDE_CONNECTIONS_KEY, _SideConnections())
+
+
+@callback
+def _note_side(hass: HomeAssistant, connection: websocket_api.ActiveConnection, serial_number: str, side: str) -> None:
+    """This connection spoke for a side of a PC: when it closes, the side may be gone.
+
+    A PC can have several connections of one side (a tray app for each Windows user), and
+    a lost connection can close here long after the new one is up. So the side is gone
+    only when none of its connections is left, and stays so for the time it is given.
+    A connection whose user may no longer speak for the PC (another user was approved in
+    its place) does not count as left, open as it may be: nothing it sends is taken.
+    """
+    sides = _side_connections(hass)
+    key = (serial_number, side)
+    # Never dropped, also when empty: the callbacks below hold on to this very set.
+    live = sides.live.setdefault(key, set())
+    # It is here, on this connection or on a new one: nothing to wait for.
+    if (stop_waiting := sides.waits.pop(key, None)) is not None:
+        stop_waiting()
+    if connection in live:
+        return
+    live.add(connection)
+
+    @callback
+    def _one_left() -> bool:
+        return any(may_speak_for(hass, other.user, serial_number) for other in live)
+
+    @callback
+    def _closed() -> None:
+        live.discard(connection)
+        # While Home Assistant stops every connection closes, and that says nothing of the PC.
+        if _one_left() or hass.is_stopping or key in sides.waits:
+            return
+
+        @callback
+        def _still_gone(_now: Any) -> None:
+            sides.waits.pop(key, None)
+            if not _one_left():
+                async_dispatcher_send(hass, SIGNAL_SIDE_CONNECTION_LOST, serial_number, side)
+
+        sides.waits[key] = async_call_later(hass, CONNECTION_LOST_GRACE, _still_gone)
+
+    # Home Assistant calls what is kept here when the connection closes.
+    connection.subscriptions[("hass_agent_side", serial_number, side)] = _closed
+
+
 @callback
 def async_register(hass: HomeAssistant) -> None:
     """Register the commands."""
+
+    @callback
+    def _stop_waiting(_event: Event) -> None:
+        sides = _side_connections(hass)
+        for stop in sides.waits.values():
+            stop()
+        sides.waits.clear()
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _stop_waiting)
     websocket_api.async_register_command(hass, ws_fire)
     websocket_api.async_register_command(hass, ws_subscribe)
     websocket_api.async_register_command(hass, ws_provision)
@@ -246,6 +340,8 @@ def ws_fire(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
         return
 
     hass.bus.async_fire(event_type, data, context=connection.context(msg))
+    if (side := SIDE_OF_EVENT.get(event_type)) is not None:
+        _note_side(hass, connection, serial_number, side)
     connection.send_result(msg["id"])
 
 

@@ -50,6 +50,11 @@ CONF_PROVISIONED_USER_ID = "provisioned_user_id"
 DISCOVERY_USER_ID = "hass_agent_user_id"
 # A PC waiting for approval announced itself; the manual HA API step listens for it.
 SIGNAL_PENDING_DEVICE = "hass_agent_pending_device"
+# A side of a PC (its tray app or its service) had its last HA API connection closed and
+# did not come back in time. Sent with the serial number and the side.
+SIGNAL_SIDE_CONNECTION_LOST = "hass_agent_side_connection_lost"
+SIDE_TRAY_APP = "tray_app"
+SIDE_SERVICE = "service"
 
 EVENT_NOTIFICATION_ACTIONS = "hass_agent_notifications"
 

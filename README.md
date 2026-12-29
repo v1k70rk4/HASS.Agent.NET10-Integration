@@ -133,7 +133,7 @@ The first PC that uses the HA API is added by hand: choose **Add integration →
 
 Every feature works — notifications, media player, sensors, commands, the update entity. How it differs from MQTT:
 
-- Offline detection by heartbeat: without one for 90 seconds the client is shown offline.
+- Offline detection: a client 10.15.0 or newer says so itself when the PC shuts down or goes to sleep. A tray app or a service that is gone without a word (a crash, a kill) is shown offline about 20 seconds after its connection closed; this takes a client 10.9.1 or newer, which talks through the integration's own commands. A PC that is cut off with its connection left open (a power cut, a network loss) is found by the heartbeat: without one for 90 seconds the tray app is shown offline. That is also how the tray app of an older client is found.
 - No broker keeps the last values: after a Home Assistant restart the integration asks each client to send them again, and a client 10.9.0 or newer answers at once (an older one only when it next connects); a PC that is off meanwhile is unavailable until it is back.
 - Media thumbnails are ~33% larger (base64 encoding).
 - From away it goes over HTTPS, with a certificate Windows trusts (Nabu Casa gives one, as does your own domain with Let's Encrypt; a self-signed one is refused unless its CA is in the Windows certificate store). With it, the token and everything after it travel encrypted to a server the PC has checked. At home plain HTTP works too, but the token then crosses the network unencrypted.
