@@ -154,6 +154,8 @@ def _note_side(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
     A PC can have several connections of one side (a tray app for each Windows user), and
     a lost connection can close here long after the new one is up. So the side is gone
     only when none of its connections is left, and stays so for the time it is given.
+    A connection whose user may no longer speak for the PC (another user was approved in
+    its place) does not count as left, open as it may be: nothing it sends is taken.
     """
     sides = _side_connections(hass)
     key = (serial_number, side)
@@ -167,16 +169,20 @@ def _note_side(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
     live.add(connection)
 
     @callback
+    def _one_left() -> bool:
+        return any(may_speak_for(hass, other.user, serial_number) for other in live)
+
+    @callback
     def _closed() -> None:
         live.discard(connection)
         # While Home Assistant stops every connection closes, and that says nothing of the PC.
-        if live or hass.is_stopping or key in sides.waits:
+        if _one_left() or hass.is_stopping or key in sides.waits:
             return
 
         @callback
         def _still_gone(_now: Any) -> None:
             sides.waits.pop(key, None)
-            if not live:
+            if not _one_left():
                 async_dispatcher_send(hass, SIGNAL_SIDE_CONNECTION_LOST, serial_number, side)
 
         sides.waits[key] = async_call_later(hass, CONNECTION_LOST_GRACE, _still_gone)

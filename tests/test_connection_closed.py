@@ -11,6 +11,7 @@ import json
 from datetime import timedelta
 
 import pytest
+from homeassistant.auth.models import User
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -20,8 +21,13 @@ from pytest_homeassistant.common import (
     async_fire_mqtt_message,
     async_fire_time_changed,
 )
+from pytest_homeassistant.typing import (
+    MockHAClientWebSocket,
+    MqttMockHAClient,
+    WebSocketGenerator,
+)
 
-from custom_components.hass_agent.const import CONF_HA_API, DOMAIN
+from custom_components.hass_agent.const import CONF_HA_API, CONF_USER_ID, DOMAIN
 from custom_components.hass_agent.ws_commands import (
     CONNECTION_LOST_GRACE,
     SIDE_CONNECTIONS_KEY,
@@ -54,25 +60,33 @@ async def _pc(hass: HomeAssistant, ha_api: bool) -> MockConfigEntry:
 
 
 @pytest.fixture
-async def ha_api_pc(hass: HomeAssistant, mqtt_mock) -> MockConfigEntry:
+async def ha_api_pc(hass: HomeAssistant, mqtt_mock: MqttMockHAClient) -> MockConfigEntry:
     """A PC on the HA API alone."""
     return await _pc(hass, ha_api=True)
 
 
 @pytest.fixture
-async def mqtt_pc(hass: HomeAssistant, mqtt_mock) -> MockConfigEntry:
+async def mqtt_pc(hass: HomeAssistant, mqtt_mock: MqttMockHAClient) -> MockConfigEntry:
     """An MQTT PC, which the integration also listens to on the HA API (the failover)."""
     return await _pc(hass, ha_api=False)
 
 
-async def _connect(hass: HomeAssistant, hass_ws_client, name: str, admin: bool = True):
-    """A connection of the PC's, as its tray app or its service makes one."""
+async def _connect_as(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, name: str, admin: bool = True
+) -> tuple[MockHAClientWebSocket, User]:
+    """A connection of the PC's, as its tray app or its service makes one, and the user it is made with."""
     user = await hass.auth.async_create_user(name, group_ids=["system-admin" if admin else "system-users"])
     refresh = await hass.auth.async_create_refresh_token(user, "https://example.com/")
-    return await hass_ws_client(hass, access_token=hass.auth.async_create_access_token(refresh))
+    return await hass_ws_client(hass, access_token=hass.auth.async_create_access_token(refresh)), user
 
 
-async def _fire(hass: HomeAssistant, client, event_type: str, data: dict) -> dict:
+async def _connect(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, name: str, admin: bool = True
+) -> MockHAClientWebSocket:
+    return (await _connect_as(hass, hass_ws_client, name, admin))[0]
+
+
+async def _fire(hass: HomeAssistant, client: MockHAClientWebSocket, event_type: str, data: dict) -> dict:
     await client.send_json_auto_id(
         {"type": "hass_agent/fire", "event_type": event_type, "event_data": {"serial_number": SERIAL, **data}}
     )
@@ -81,16 +95,16 @@ async def _fire(hass: HomeAssistant, client, event_type: str, data: dict) -> dic
     return result
 
 
-async def _service_says(hass: HomeAssistant, client, online: bool = True) -> None:
+async def _service_says(hass: HomeAssistant, client: MockHAClientWebSocket, online: bool = True) -> None:
     result = await _fire(hass, client, "hass_agent_service_update", {"status": {**SERVICE_STATUS, "online": online}})
     assert result["success"] is True
 
 
-async def _heartbeat(hass: HomeAssistant, client) -> None:
+async def _heartbeat(hass: HomeAssistant, client: MockHAClientWebSocket) -> None:
     assert (await _fire(hass, client, "hass_agent_availability", {"online": True}))["success"] is True
 
 
-async def _close(hass: HomeAssistant, client, side: str) -> None:
+async def _close(hass: HomeAssistant, client: MockHAClientWebSocket, side: str) -> None:
     """The connection ends with no word before it, and Home Assistant has seen that it did."""
     live = hass.data[DOMAIN][SIDE_CONNECTIONS_KEY].live[(SERIAL, side)]
     before = len(live)
@@ -120,7 +134,9 @@ def _waits(hass: HomeAssistant) -> dict:
     return hass.data[DOMAIN][SIDE_CONNECTIONS_KEY].waits
 
 
-async def test_a_service_that_is_gone_without_a_word_is_away(hass, ha_api_pc, hass_ws_client) -> None:
+async def test_a_service_that_is_gone_without_a_word_is_away(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     client = await _connect(hass, hass_ws_client, "service")
     await _service_says(hass, client)
     assert _service(hass, ha_api_pc)["online"] is True
@@ -137,7 +153,7 @@ async def test_a_service_that_is_gone_without_a_word_is_away(hass, ha_api_pc, ha
 
 
 async def test_a_tray_app_that_is_gone_without_a_word_is_away_before_its_heartbeats_are_missed(
-    hass, ha_api_pc, hass_ws_client
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
 ) -> None:
     client = await _connect(hass, hass_ws_client, "tray")
     await _heartbeat(hass, client)
@@ -153,7 +169,9 @@ async def test_a_tray_app_that_is_gone_without_a_word_is_away_before_its_heartbe
     assert hass.data[DOMAIN][ha_api_pc.entry_id]["availability_timeout"] is None
 
 
-async def test_the_tray_app_that_announced_itself_counts_as_the_tray_app(hass, ha_api_pc, hass_ws_client) -> None:
+async def test_the_tray_app_that_announced_itself_counts_as_the_tray_app(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     client = await _connect(hass, hass_ws_client, "tray")
     result = await _fire(hass, client, "hass_agent_device_update", {"device": DEVICE, "apis": {}})
     assert result["success"] is True
@@ -164,7 +182,9 @@ async def test_the_tray_app_that_announced_itself_counts_as_the_tray_app(hass, h
     assert not _app_online(hass, ha_api_pc)
 
 
-async def test_a_side_that_is_back_on_a_new_connection_in_time_stays(hass, ha_api_pc, hass_ws_client) -> None:
+async def test_a_side_that_is_back_on_a_new_connection_in_time_stays(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     client = await _connect(hass, hass_ws_client, "service")
     await _service_says(hass, client)
     await _close(hass, client, "service")
@@ -180,7 +200,7 @@ async def test_a_side_that_is_back_on_a_new_connection_in_time_stays(hass, ha_ap
 
 
 async def test_an_old_connection_that_closes_after_the_new_one_is_up_changes_nothing(
-    hass, ha_api_pc, hass_ws_client
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
 ) -> None:
     """A connection the PC gave up is seen closing here later, when its new one already runs."""
     old = await _connect(hass, hass_ws_client, "tray-old")
@@ -200,7 +220,9 @@ async def test_an_old_connection_that_closes_after_the_new_one_is_up_changes_not
     assert not _app_online(hass, ha_api_pc)
 
 
-async def test_the_service_closing_says_nothing_of_the_tray_app(hass, ha_api_pc, hass_ws_client) -> None:
+async def test_the_service_closing_says_nothing_of_the_tray_app(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     tray = await _connect(hass, hass_ws_client, "tray")
     await _heartbeat(hass, tray)
     service = await _connect(hass, hass_ws_client, "service")
@@ -214,7 +236,9 @@ async def test_the_service_closing_says_nothing_of_the_tray_app(hass, ha_api_pc,
     assert hass.data[DOMAIN][ha_api_pc.entry_id]["available"] is True
 
 
-async def test_one_pc_that_is_gone_says_nothing_of_another(hass, ha_api_pc, hass_ws_client) -> None:
+async def test_one_pc_that_is_gone_says_nothing_of_another(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     other = MockConfigEntry(
         domain=DOMAIN, unique_id=OTHER, title="OTHER-PC", data={CONF_HA_API: True, "device": {**DEVICE, "name": "OTHER-PC"}, "apis": {}}
     )
@@ -240,7 +264,9 @@ async def test_one_pc_that_is_gone_says_nothing_of_another(hass, ha_api_pc, hass
     assert _app_online(hass, other)
 
 
-async def test_a_tray_app_that_moved_to_the_broker_is_left_alone(hass, mqtt_pc, hass_ws_client) -> None:
+async def test_a_tray_app_that_moved_to_the_broker_is_left_alone(
+    hass: HomeAssistant, mqtt_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     """After a failover the app goes back to MQTT and closes its HA API connection."""
     client = await _connect(hass, hass_ws_client, "tray")
     await _heartbeat(hass, client)
@@ -253,7 +279,9 @@ async def test_a_tray_app_that_moved_to_the_broker_is_left_alone(hass, mqtt_pc, 
     assert _app_online(hass, mqtt_pc)
 
 
-async def test_a_service_that_moved_to_the_broker_is_left_alone(hass, mqtt_pc, hass_ws_client) -> None:
+async def test_a_service_that_moved_to_the_broker_is_left_alone(
+    hass: HomeAssistant, mqtt_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     client = await _connect(hass, hass_ws_client, "service")
     await _service_says(hass, client)
     async_fire_mqtt_message(hass, SERVICE_TOPIC, json.dumps(SERVICE_STATUS))
@@ -265,7 +293,9 @@ async def test_a_service_that_moved_to_the_broker_is_left_alone(hass, mqtt_pc, h
     assert _service(hass, mqtt_pc)["online"] is True
 
 
-async def test_a_service_back_on_the_ha_api_after_the_broker_is_watched_again(hass, mqtt_pc, hass_ws_client) -> None:
+async def test_a_service_back_on_the_ha_api_after_the_broker_is_watched_again(
+    hass: HomeAssistant, mqtt_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     async_fire_mqtt_message(hass, SERVICE_TOPIC, json.dumps(SERVICE_STATUS))
     await hass.async_block_till_done()
     # The broker is gone, and the service fails over to the HA API.
@@ -278,7 +308,9 @@ async def test_a_service_back_on_the_ha_api_after_the_broker_is_watched_again(ha
     assert _service(hass, mqtt_pc)["online"] is False
 
 
-async def test_a_connection_that_may_not_speak_for_the_pc_does_not_count(hass, ha_api_pc, hass_ws_client) -> None:
+async def test_a_connection_that_may_not_speak_for_the_pc_does_not_count(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     """Anybody with a login can open a connection and name a PC: closing it must not take the PC's service down."""
     hass.bus.async_fire("hass_agent_service_update", {"serial_number": SERIAL, "status": SERVICE_STATUS})
     await hass.async_block_till_done()
@@ -294,7 +326,46 @@ async def test_a_connection_that_may_not_speak_for_the_pc_does_not_count(hass, h
     assert SIDE_CONNECTIONS_KEY not in hass.data[DOMAIN] or not hass.data[DOMAIN][SIDE_CONNECTIONS_KEY].live
 
 
-async def test_a_side_that_said_goodbye_and_then_closed_is_told_nothing_twice(hass, ha_api_pc, hass_ws_client) -> None:
+async def test_a_connection_of_a_user_who_was_replaced_does_not_keep_the_side(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Another user was approved for the PC: the old user's connection is open, and counts for nothing."""
+    old, old_user = await _connect_as(hass, hass_ws_client, "old-user", admin=False)
+    hass.config_entries.async_update_entry(ha_api_pc, data={**ha_api_pc.data, CONF_USER_ID: old_user.id})
+    await _service_says(hass, old)
+
+    new, new_user = await _connect_as(hass, hass_ws_client, "new-user", admin=False)
+    hass.config_entries.async_update_entry(ha_api_pc, data={**ha_api_pc.data, CONF_USER_ID: new_user.id})
+    await _service_says(hass, new)
+    assert _service(hass, ha_api_pc)["online"] is True
+
+    await _close(hass, new, "service")
+    await _time_passes(hass, CONNECTION_LOST_GRACE + 1)
+
+    assert _service(hass, ha_api_pc) == {**SERVICE_STATUS, "online": False}
+    # The old connection is still open, and nothing it sends is taken any more.
+    assert (await _fire(hass, old, "hass_agent_service_update", {"status": SERVICE_STATUS}))["error"]["code"] == "unauthorized"
+
+
+async def test_a_connection_whose_user_is_still_the_pcs_keeps_the_side(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
+    first, first_user = await _connect_as(hass, hass_ws_client, "first-user", admin=False)
+    hass.config_entries.async_update_entry(ha_api_pc, data={**ha_api_pc.data, CONF_USER_ID: first_user.id})
+    await _service_says(hass, first)
+    second = await _connect(hass, hass_ws_client, "administrator")
+    await _service_says(hass, second)
+
+    # The administrator's connection closes: the first user's still keeps the side.
+    await _close(hass, second, "service")
+    assert _waits(hass) == {}
+    await _time_passes(hass, CONNECTION_LOST_GRACE + 1)
+    assert _service(hass, ha_api_pc)["online"] is True
+
+
+async def test_a_side_that_said_goodbye_and_then_closed_is_told_nothing_twice(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     client = await _connect(hass, hass_ws_client, "service")
     await _service_says(hass, client)
     await _service_says(hass, client, online=False)
@@ -307,7 +378,9 @@ async def test_a_side_that_said_goodbye_and_then_closed_is_told_nothing_twice(ha
     assert _service(hass, ha_api_pc) is said
 
 
-async def test_connections_closing_while_home_assistant_stops_take_no_pc_down(hass, ha_api_pc, hass_ws_client) -> None:
+async def test_connections_closing_while_home_assistant_stops_take_no_pc_down(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     client = await _connect(hass, hass_ws_client, "service")
     await _service_says(hass, client)
 
@@ -318,7 +391,9 @@ async def test_connections_closing_while_home_assistant_stops_take_no_pc_down(ha
     assert _service(hass, ha_api_pc)["online"] is True
 
 
-async def test_a_wait_does_not_outlive_home_assistant(hass, ha_api_pc, hass_ws_client) -> None:
+async def test_a_wait_does_not_outlive_home_assistant(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     client = await _connect(hass, hass_ws_client, "service")
     await _service_says(hass, client)
     await _close(hass, client, "service")
@@ -332,7 +407,9 @@ async def test_a_wait_does_not_outlive_home_assistant(hass, ha_api_pc, hass_ws_c
     assert _service(hass, ha_api_pc)["online"] is True
 
 
-async def test_a_pc_that_is_not_set_up_is_nobodys_to_take_down(hass, ha_api_pc, hass_ws_client) -> None:
+async def test_a_pc_that_is_not_set_up_is_nobodys_to_take_down(
+    hass: HomeAssistant, ha_api_pc: MockConfigEntry, hass_ws_client: WebSocketGenerator
+) -> None:
     """The entry is unloaded while the wait runs: nothing is left to act on the word."""
     client = await _connect(hass, hass_ws_client, "service")
     await _service_says(hass, client)
