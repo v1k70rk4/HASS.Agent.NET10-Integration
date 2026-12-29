@@ -33,7 +33,10 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import service
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.issue_registry import async_delete_issue
 from homeassistant.helpers.start import async_at_started
@@ -58,9 +61,11 @@ from .const import (
     DOMAIN,
     EVENT_UPDATE_AVAILABLE,
     SCREENSHOT_COMMAND,
+    SIDE_TRAY_APP,
     SIGNAL_BUTTONS_UPDATED,
     SIGNAL_MEDIA_THUMBNAIL,
     SIGNAL_SENSORS_UPDATED,
+    SIGNAL_SIDE_CONNECTION_LOST,
     SIGNAL_UPDATE_STATE,
     UPDATE_ANNOUNCED_DATA,
     UPDATE_ANNOUNCED_STORE,
@@ -1291,8 +1296,15 @@ def _register_ws_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
         if not isinstance(status, dict):
             return
 
+        _apply_ws_service_status(status)
+
+    @callback
+    def _apply_ws_service_status(status: dict[str, Any]) -> None:
         entry_data = hass.data[DOMAIN][entry.entry_id]
         entry_data["service"] = status
+        # Which way the service's last word came: a closed HA API connection says nothing
+        # about a service that has moved to the broker since.
+        entry_data["service_over_ha_api"] = True
         _async_side_heard(hass, entry, "service", status.get("online") is True)
         hass.data[DOMAIN].setdefault(SERVICE_STATUS_STORAGE_KEY, {})[entry.title] = status
         # The service going up or down changes whether the device is reachable at all.
@@ -1301,6 +1313,40 @@ def _register_ws_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
             handle_apis_changed(hass, entry, entry_data.get("apis", {})),
             "hass.agent-ws-service",
         )
+
+    @callback
+    def _ws_side_connection_lost(serial_number: str, side: str) -> None:
+        """The last HA API connection of the tray app or of the service closed, and none came in its place.
+
+        That is how a crash or a kill looks: no goodbye, and over the HA API no broker to
+        say it with a Last Will. The tray app's missing heartbeats would tell a minute
+        later; the service has no heartbeat, and stayed online for good.
+        """
+        if serial_number != entry.unique_id:
+            return
+        entry_data = hass.data[DOMAIN].get(entry.entry_id)
+        if entry_data is None:
+            return
+
+        if side == SIDE_TRAY_APP:
+            # On the broker by now: the Last Will there speaks for it.
+            if entry_data.get("mqtt_app_online") or not entry_data.get("app_online", True):
+                return
+            _logger.debug("the tray app of %s lost its HA API connection and did not come back", entry.title)
+            cancel = entry_data.get("availability_timeout")
+            if cancel is not None:
+                cancel()
+                entry_data["availability_timeout"] = None
+            entry_data["app_online"] = False
+            _refresh_availability(hass, entry)
+            return
+
+        service = entry_data.get("service", {})
+        if service.get("online") is not True or not entry_data.get("service_over_ha_api"):
+            return
+        _logger.debug("the service of %s lost its HA API connection and did not come back", entry.title)
+        # As the service says it itself when it stops: what it offers stays, it is not running.
+        _apply_ws_service_status({**service, "online": False})
 
     @callback
     def _ws_update_state(event) -> None:
@@ -1421,6 +1467,7 @@ def _register_ws_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
         hass.bus.async_listen("hass_agent_hotkey", _ws_hotkey),
         hass.bus.async_listen("hass_agent_persistent_notification", _ws_persistent_notification),
         hass.bus.async_listen("hass_agent_availability", _ws_availability),
+        async_dispatcher_connect(hass, SIGNAL_SIDE_CONNECTION_LOST, _ws_side_connection_lost),
     ]
 
 
@@ -1584,6 +1631,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             previous_standard_sensors = _normalize_standard_sensors(entry_data.get("service", {}).get("standard_sensors"))
             previous_custom_commands = _normalize_custom_commands(entry_data.get("service", {}).get("custom_commands"))
             entry_data["service"] = payload
+            entry_data["service_over_ha_api"] = False
             # With both sides heard, what nobody names can go: looked at also when the
             # service's own word changed nothing.
             now_both_known = _async_side_heard(hass, entry, "service", payload.get("online") is True)
