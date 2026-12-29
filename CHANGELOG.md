@@ -2,15 +2,31 @@
 
 Every release of the HASS.Agent .NET10 integration, newest first. The Windows client has its own [changelog](https://github.com/v1k70rk4/HASS.Agent.NET10/blob/main/CHANGELOG.md).
 
-## 10.15.0-beta.1
+## 10.15.0
 
-> **Beta.** Going with the Windows client [10.15.0-beta.1](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.15.0-beta.1): a volume and a mute entity for each audio device chosen in the client, and the monitor, the position and the size of the client's notification window as fields of their own. Works with every supported Windows client. In the Marketplace: open the integration and choose **Include pre-releases** in its menu, then install 10.15.0-beta.1 when it is offered as an update. In HACS (Home Assistant before 2026.11): choose **Redownload**, then **Need a different version?**, and pick **10.15.0-beta.1** under **Release**. Restart Home Assistant afterwards.
+Going with the Windows client [10.15.0](https://github.com/v1k70rk4/HASS.Agent.NET10/releases/tag/v10.15.0): a volume and a mute entity for each audio device chosen in the client, the monitor, the position and the size of the client's notification window as fields of their own, and a PC's entities are no longer removed and made again at every start of Home Assistant. Works with every supported Windows client. Update in the Marketplace (HACS in Home Assistant before 2026.11) and restart Home Assistant.
+
+- **New: a volume and a mute for each audio device chosen in the client.** The Windows client 10.15.0 lets you tick outputs and microphones on its **Media player** page. Each ticked device gets a `number` entity for its volume (0 to 100 percent) and a `switch` for its mute, on the PC's device in Home Assistant. They come and go without a restart of Home Assistant, and a change of the list leaves the PC's other entities alone. A device that is not connected shows as unavailable. The mute shows what the PC reports, not what was asked for, and after the tray app was away there is no reading until new data comes. They need the tray app's *System sensors*.
+- **New: `monitor`, `position` and `size` as fields of `hass_agent.send_notification`.** The three choices for the client's own notification window (client 10.15.0) have inputs of their own in the action's editor, next to `style`. Inside `data` they work as before, and a field given on its own wins. In a field of its own, a position or a size that is not in the list is refused, as a wrong `style` is; inside `data` it is passed on, and the client then keeps to its own setting. A Windows notification follows none of them.
+- **Fixed: a PC's entities were removed and made again at every start of Home Assistant.** After a restart of Home Assistant the tray app and the service of a PC connect one after the other. The integration acted on the first one alone: it removed the other one's entities from the entity registry and made them again a moment later. They got their ids and names back, so it was hard to notice, but an automation that started in between logged `unknown entity`. Now what only the tray app offers is left alone until the tray app is known, and the sensors and buttons that nobody names are removed only when both have spoken, or 33 seconds after the first one did. On a PC that runs only the tray app or only the service, a sensor switched off in the client right after a restart is removed when the 33 seconds are over, not at once.
+- **A changed sensor list leaves the other entities alone.** Switching a sensor on or off in the client reloaded all the sensors, lights and selects of the PC. Only the entities that changed are removed, replaced or added now; the others keep their state and value.
+- **Device triggers no longer read a deprecated device field.** Listing the device triggers of a PC read `DeviceEntry.config_entries`, which Home Assistant logs as deprecated since 2026.10 and removes in 2027.10. The field that replaces it is read now, on Home Assistant 2026.8 and newer; the minimum version stays 2026.6. Reported in [#261](https://github.com/v1k70rk4/HASS.Agent.NET10/issues/261#issuecomment-8153371187) by @BuddySplash, thank you!
+- **Fixed: the Repairs text in Simplified Chinese had no link.** The text about an old client missed its `{issue_url}` placeholder, by @RockJesus in [#108](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/pull/108), thank you! A test now checks the placeholders of every language.
+- **Hungarian: the Marketplace keeps its name** in the Repairs text.
+- **The tests run against Home Assistant 2026.12.3.**
+
+**The betas before it**, with their notes as they were:
+
+<details markdown="1">
+<summary><b>10.15.0-beta.1</b>: a volume and a mute for chosen audio devices, the notification window's monitor, position and size as fields</summary>
 
 - **New: a volume and a mute for each audio device chosen in the client.** The Windows client 10.15.0-beta.1 lets you tick outputs and microphones on its **Media player** page. Each ticked device gets a `number` entity for its volume (0 to 100 percent) and a `switch` for its mute, on the PC's device in Home Assistant. They come and go without a restart of Home Assistant, and a change of the list leaves the PC's other entities alone. A device that is not connected shows as unavailable. The mute shows what the PC reports, not what was asked for, and after the tray app was away there is no reading until new data comes. They need the tray app's *System sensors*.
 - **New: `monitor`, `position` and `size` as fields of `hass_agent.send_notification`.** The three choices for the client's own notification window (client 10.15.0-beta.1) have inputs of their own in the action's editor, next to `style`. Inside `data` they work as before, and a field given on its own wins. In a field of its own, a position or a size that is not in the list is refused, as a wrong `style` is; inside `data` it is passed on, and the client then keeps to its own setting. A Windows notification follows none of them.
 - **Fixed: the Repairs text in Simplified Chinese had no link.** The text about an old client missed its `{issue_url}` placeholder, by @RockJesus in [#108](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration/pull/108), thank you! A test now checks the placeholders of every language.
 - **Hungarian: the Marketplace keeps its name** in the Repairs text.
 - **The tests run against Home Assistant 2026.12.3.**
+
+</details>
 
 ## 10.14.1
 
