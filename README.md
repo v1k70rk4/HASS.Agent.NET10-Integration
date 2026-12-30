@@ -74,12 +74,14 @@ This integration is in the **Marketplace** — no custom repository needed.
 
    Over the HA API (WebSocket) the **first** PC is added by hand, here, with **HA API (WebSocket)**: Home Assistant only lets an integration listen for new devices once it has one. Every further PC on the HA API is then discovered like the MQTT ones. For the Local HTTP API you always add it manually here.
 
-If another HASS.Agent integration is already installed, remove it before installing this one: first its entries under **Settings → Devices & services**, then the integration itself in the Marketplace. Then restart Home Assistant.
+If you come from the old HASS.Agent, remove its integration before installing this one: first its entries under **Settings → Devices & services** (they belong to the old client and are of no use here), then the integration itself in the Marketplace. Then restart Home Assistant. If your PCs already run with this integration, do not remove them: see [the next part](https://github.com/v1k70rk4/HASS.Agent.NET10-Integration#marketplace-old-integration) instead.
 
 Every PC is a device of the integration. **Add device** is for the two ways that are not discovered on their own:
 
 <p align="center"><img src="https://raw.githubusercontent.com/v1k70rk4/HASS.Agent.NET10-Integration/main/images/ha-integration.png" width="700" alt="The integration page with three Windows PCs as devices"></p>
 <p align="center"><img src="https://raw.githubusercontent.com/v1k70rk4/HASS.Agent.NET10-Integration/main/images/ha-add-device.png" width="460" alt="The Add device dialog: HA API (WebSocket) or Local HTTP API"></p>
+
+<a id="marketplace-old-integration"></a>
 
 ### The update stops: "The hass_agent directory belongs to hass-agent/HASS.Agent-Integration"
 
