@@ -74,12 +74,23 @@ This integration is in the **Marketplace** — no custom repository needed.
 
    Over the HA API (WebSocket) the **first** PC is added by hand, here, with **HA API (WebSocket)**: Home Assistant only lets an integration listen for new devices once it has one. Every further PC on the HA API is then discovered like the MQTT ones. For the Local HTTP API you always add it manually here.
 
-If another HASS.Agent integration is already installed, remove it before installing this one, then restart Home Assistant.
+If another HASS.Agent integration is already installed, remove it before installing this one: first its entries under **Settings → Devices & services**, then the integration itself in the Marketplace. Then restart Home Assistant.
 
 Every PC is a device of the integration. **Add device** is for the two ways that are not discovered on their own:
 
 <p align="center"><img src="https://raw.githubusercontent.com/v1k70rk4/HASS.Agent.NET10-Integration/main/images/ha-integration.png" width="700" alt="The integration page with three Windows PCs as devices"></p>
 <p align="center"><img src="https://raw.githubusercontent.com/v1k70rk4/HASS.Agent.NET10-Integration/main/images/ha-add-device.png" width="460" alt="The Add device dialog: HA API (WebSocket) or Local HTTP API"></p>
+
+### The update stops: "The hass_agent directory belongs to hass-agent/HASS.Agent-Integration"
+
+The Marketplace keeps a list of what it installed, and the old HASS.Agent integration is still on it. Both integrations use the folder `custom_components/hass_agent`, so the Marketplace stops the update. While PCs are set up, it does not let you remove either of the two. Delete the folder by hand instead; your PCs and their entities stay:
+
+1. Make a backup of Home Assistant.
+2. Delete the folder `config/custom_components/hass_agent` (File editor, Samba or SSH).
+3. **Restart** Home Assistant. Neither of the two counts as installed now. The PCs do not work until step 5. If Home Assistant offers **Remove previous configurations**, do not choose it: it deletes your PCs.
+4. **Download** HASS.Agent .NET10 Integration in the Marketplace.
+5. **Restart** Home Assistant once more.
+6. If `hass-agent/HASS.Agent-Integration` is in the custom repositories of the Marketplace, remove it there.
 
 ---
 
